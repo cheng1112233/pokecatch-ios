@@ -5,7 +5,7 @@
 - 原生 Swift / UIKit，零第三方依赖，不用 CocoaPods、不用 Node
 - 自动持久化本地存档（未登录时游戏进度保存在 App 内，不会随浏览器清理而丢失）
 - 深色主题 `#12141C`，自带 App 图标（Poke'Catch 像素球）和启动画面
-- 站内链接留在 App 内，站外链接（Discord、赞助页等）用应用内 Safari 打开
+- 站内链接留在 App 内；**Discord 登录（含 discord.com / supabase.co 登录回调）也在 App 内完成**，登录态留在 App 自己的存储里；其余站外链接（赞助页、Google 登录等）用应用内 Safari 打开
 - 加载失败显示重试页；摇一摇手机可重新加载
 - 支持横竖屏、左边缘右滑返回上一页
 - 自带 **未签名 IPA 构建流水线**（GitHub Actions + 本地脚本），方便自己自签
@@ -117,7 +117,7 @@ bash scripts/build-unsigned-ipa.sh
 | 需求 | 改哪里 |
 |---|---|
 | 换入口网址 | `PokeCatch/WebViewController.swift` 里的 `homeURL` |
-| 允许 App 内直接打开的域名 | 同文件 `inAppHosts` 集合 |
+| 允许 App 内直接打开的域名 | 同文件 `inAppHostSuffixes` 数组（后缀匹配；已含 Discord / Supabase 登录所需域名） |
 | 桌面显示的名字 | `PokeCatch/Info.plist` 的 `CFBundleDisplayName` |
 | App 图标 | 替换 `Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`（1024×1024，不能带透明通道） |
 | 最低系统版本 | 工程里 `IPHONEOS_DEPLOYMENT_TARGET`（当前 15.0，改为两处） |
@@ -149,4 +149,4 @@ PokeCatch-iOS/
 ## 八、说明
 
 - 本工程只是把公开网页包装成个人自用的 App 外壳，游戏内容、账号系统、版权均归 Poke'Catch 作者及相应权利人所有，**请不要公开分发或上架 App Store**（他人网站授权 + 宝可梦 IP + 网页套壳过不了审核）。
-- 登录按钮走的是网页自带的 Google / Discord OAuth；在国内网络环境下通常无法登录，且 Google 可能会拒绝内嵌 WebView 的登录请求。不登录的本地存档玩法不受影响。
+- 登录按钮走的是网页自带的 Google / Discord OAuth。Discord 允许在 WKWebView 内登录（相关域名已加入 App 内白名单）；Google 的 OAuth 政策禁止 WKWebView 内登录，点 Google 登录会转到应用内 Safari，登录态进不了 App 本体。不登录的本地存档玩法不受影响。

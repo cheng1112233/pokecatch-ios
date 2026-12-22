@@ -16,8 +16,27 @@ final class WebViewController: UIViewController {
     /// 游戏入口地址
     private let homeURL = URL(string: "https://pokecatch-online.app/")!
 
-    /// 允许在 App 内直接打开的域名（其余 http/https 链接交给应用内 Safari）
-    private let inAppHosts: Set<String> = ["pokecatch-online.app", "www.pokecatch-online.app"]
+    /// 允许在 App 内直接打开的域名（后缀匹配，子域名也算；其余 http/https 链接交给应用内 Safari）
+    /// - pokecatch-online.app：游戏本体
+    /// - supabase.co：游戏后端（Discord 登录完成后 /auth/v1/callback 回调走这里）
+    /// - discord.com / discordapp.com / discord.gg：Discord 登录页与资源（Discord 不禁止 WKWebView，登录态可以留在 App 内）
+    /// - hcaptcha.com / recaptcha.net：登录时可能出现的人机验证
+    /// 注意：故意不包含 accounts.google.com —— Google 政策禁止 WKWebView 内登录，Google 登录仍交给应用内 Safari
+    private let inAppHostSuffixes: [String] = [
+        "pokecatch-online.app",
+        "supabase.co",
+        "discord.com",
+        "discordapp.com",
+        "discord.gg",
+        "hcaptcha.com",
+        "recaptcha.net",
+    ]
+
+    /// 判断某个 host 是否属于允许在 App 内加载的域名
+    private func isInAppHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return inAppHostSuffixes.contains { h == $0 || h.hasSuffix("." + $0) }
+    }
 
     /// 主题色 #12141C（与网页 background_color 一致）
     private let themeColor = UIColor(red: 0x12 / 255.0, green: 0x14 / 255.0, blue: 0x1C / 255.0, alpha: 1)
@@ -278,10 +297,10 @@ extension WebViewController: WKNavigationDelegate {
 
         if scheme == "http" || scheme == "https" {
             let host = url.host?.lowercased() ?? ""
-            if inAppHosts.contains(host) {
+            if isInAppHost(host) {
                 decisionHandler(.allow)
             } else {
-                // 站外链接（如 Discord 邀请、赞助页等）用应用内 Safari 打开，不离开游戏
+                // 站外链接（如赞助页、Google 登录等）用应用内 Safari 打开，不离开游戏
                 decisionHandler(.cancel)
                 openExternally(url)
             }
@@ -332,7 +351,7 @@ extension WebViewController: WKUIDelegate {
         if let url = navigationAction.request.url {
             let scheme = url.scheme?.lowercased() ?? ""
             let host = url.host?.lowercased() ?? ""
-            if (scheme == "http" || scheme == "https") && inAppHosts.contains(host) {
+            if (scheme == "http" || scheme == "https") && isInAppHost(host) {
                 webView.load(navigationAction.request)
             } else {
                 openExternally(url)
