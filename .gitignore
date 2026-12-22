@@ -1,0 +1,12 @@
+# Xcode / macOS
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# 打包产物
+Payload/
+*.ipa
+
+# 系统
+.DS_Store
