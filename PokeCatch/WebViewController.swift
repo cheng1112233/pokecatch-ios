@@ -87,7 +87,13 @@ final class WebViewController: UIViewController {
         UIApplication.shared.isIdleTimerDisabled = true
         configureWebView()
         layoutViews()
+        setupDpsBadge()
         loadHome()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        clampDpsBadge()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -108,6 +114,11 @@ final class WebViewController: UIViewController {
         // 允许 JS 直接打开窗口（由下方 WKUIDelegate 决定在 App 内打开还是交给 Safari）
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        // 实时 DPS 悬浮窗：注入只读统计脚本（只数战斗飘字里的伤害数字，不改游戏任何数据）
+        config.userContentController.add(WeakScriptMessageHandler(self), name: "dpsMeter")
+        config.userContentController.addUserScript(
+            WKUserScript(source: Self.dpsMeterScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
@@ -529,6 +540,223 @@ final class WebViewController: UIViewController {
         }
     }
 
+    // MARK: - 实时 DPS 悬浮窗（App 外壳叠加层，只读统计）
+
+    /// 注入到网页里的只读脚本：
+    /// 观察战斗飘字（#arena-fx 里的 .dmg 数字），判断数字飘在敌方身上就记成我方造成的伤害，
+    /// 每 0.5 秒把「最近 10 秒 DPS + 本次战斗累计伤害」通过 messageHandlers.dpsMeter 发给原生层显示。
+    /// 脚本只读取页面上的数字，不修改、不发送任何游戏数据。
+    private static let dpsMeterScript = #"""
+    (function(){
+      if (window.__pcDpsMeterInstalled) return;
+      window.__pcDpsMeterInstalled = true;
+      var events = [];
+      var total = 0;
+      var lastActivity = 0;
+      var lastPost = 0;
+      var lastPostedKey = "";
+      var IDLE_RESET_MS = 20000;
+      var WINDOW_MS = 10000;
+
+      function now(){ return Date.now(); }
+
+      function parseNum(txt){
+        if (!txt) return 0;
+        var cleaned = String(txt).replace(/[^0-9]/g, '');
+        return cleaned ? parseInt(cleaned, 10) : 0;
+      }
+
+      function enemyCenter(){
+        try {
+          var arena = document.querySelector('#arena');
+          var enemy = document.querySelector('#enemy-slot .enemy:not(.fxclone)') || document.querySelector('#enemy-slot');
+          if (!arena || !enemy) return null;
+          var a = arena.getBoundingClientRect();
+          var e = enemy.getBoundingClientRect();
+          if (!e.width && !e.height) return null;
+          return { x: e.left - a.left + e.width / 2, y: e.top - a.top + e.height / 2, r: Math.max(140, e.width * 1.1) };
+        } catch (err) { return null; }
+      }
+
+      function isDealtToEnemy(node){
+        try {
+          var c = enemyCenter();
+          if (!c) return true;
+          var x = parseFloat(node.style.left);
+          var y = parseFloat(node.style.top);
+          if (isNaN(x) || isNaN(y)) return true;
+          var dx = x - c.x;
+          var dy = y - c.y;
+          return (dx * dx + dy * dy) <= c.r * c.r;
+        } catch (err) { return true; }
+      }
+
+      function onDmg(node){
+        if (!node || node.__pcDpsCounted) return;
+        if (!node.classList || !node.classList.contains('dmg')) return;
+        node.__pcDpsCounted = true;
+        var v = parseNum(node.textContent);
+        if (!v) return;
+        if (!isDealtToEnemy(node)) return;
+        var t = now();
+        if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { events = []; total = 0; }
+        lastActivity = t;
+        total += v;
+        events.push({ t: t, d: v });
+        var cut = t - WINDOW_MS - 5000;
+        while (events.length && events[0].t < cut) events.shift();
+      }
+
+      function snapshot(){
+        var t = now();
+        var cut = t - WINDOW_MS;
+        var sum = 0;
+        for (var i = 0; i < events.length; i++) { if (events[i].t >= cut) sum += events[i].d; }
+        var active = total > 0 && (t - lastActivity) <= 12000;
+        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active };
+      }
+
+      function post(force){
+        try {
+          var t = now();
+          if (!force && (t - lastPost) < 450) return;
+          lastPost = t;
+          var s = snapshot();
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0);
+          if (key === lastPostedKey && !force) return;
+          lastPostedKey = key;
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
+            window.webkit.messageHandlers.dpsMeter.postMessage(s);
+          }
+        } catch (err) {}
+      }
+
+      function handleNode(n){
+        if (!n || n.nodeType !== 1) return;
+        if (n.classList && n.classList.contains('dmg')) { onDmg(n); return; }
+        if (n.querySelectorAll) {
+          var ds = n.querySelectorAll('.dmg');
+          for (var i = 0; i < ds.length; i++) onDmg(ds[i]);
+        }
+      }
+
+      var obs = new MutationObserver(function(muts){
+        for (var i = 0; i < muts.length; i++) {
+          var m = muts[i];
+          if (!m.addedNodes) continue;
+          for (var j = 0; j < m.addedNodes.length; j++) handleNode(m.addedNodes[j]);
+        }
+      });
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+      setInterval(function(){ post(false); }, 500);
+    })();
+    """#
+
+    private var dpsBadge: UIView?
+    private var dpsBadgeLabel: UILabel?
+    private var dpsBadgeLeading: NSLayoutConstraint?
+    private var dpsBadgeTop: NSLayoutConstraint?
+
+    private func setupDpsBadge() {
+        let badge = UIView()
+        badge.backgroundColor = UIColor(white: 0.05, alpha: 0.78)
+        badge.layer.cornerRadius = 14
+        badge.layer.borderWidth = 1
+        badge.layer.borderColor = accentColor.withAlphaComponent(0.75).cgColor
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.isHidden = true
+        badge.alpha = 0
+
+        let label = UILabel()
+        label.textColor = .white
+        label.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: badge.topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 12),
+            label.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -12),
+        ])
+
+        view.addSubview(badge)
+
+        let saved = UserDefaults.standard
+        let leading = badge.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: CGFloat(saved.double(forKey: "dpsBadgeX")))
+        let top: NSLayoutConstraint
+        if saved.object(forKey: "dpsBadgeY") != nil {
+            top = badge.topAnchor.constraint(equalTo: view.topAnchor, constant: CGFloat(saved.double(forKey: "dpsBadgeY")))
+        } else {
+            // 默认位置：状态栏/刘海下方、左上角
+            top = badge.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
+        }
+        NSLayoutConstraint.activate([leading, top])
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(dpsBadgePanned(_:)))
+        badge.addGestureRecognizer(pan)
+
+        dpsBadge = badge
+        dpsBadgeLabel = label
+        dpsBadgeLeading = leading
+        dpsBadgeTop = top
+    }
+
+    @objc private func dpsBadgePanned(_ gesture: UIPanGestureRecognizer) {
+        guard let badge = dpsBadge, let leading = dpsBadgeLeading, let top = dpsBadgeTop else { return }
+        switch gesture.state {
+        case .began:
+            view.bringSubviewToFront(badge)
+        case .changed:
+            let delta = gesture.translation(in: view)
+            leading.constant += delta.x
+            top.constant += delta.y
+            gesture.setTranslation(.zero, in: view)
+            clampDpsBadge()
+        case .ended, .cancelled, .failed:
+            let saved = UserDefaults.standard
+            saved.set(Double(leading.constant), forKey: "dpsBadgeX")
+            saved.set(Double(top.constant), forKey: "dpsBadgeY")
+        default:
+            break
+        }
+    }
+
+    private func clampDpsBadge() {
+        guard let badge = dpsBadge, let leading = dpsBadgeLeading, let top = dpsBadgeTop else { return }
+        guard badge.bounds.width > 0, badge.bounds.height > 0 else { return }
+        let minX: CGFloat = 4
+        let maxX = max(minX, view.bounds.width - badge.bounds.width - 4)
+        let minY = view.safeAreaInsets.top + 4
+        let maxY = max(minY, view.bounds.height - view.safeAreaInsets.bottom - badge.bounds.height - 4)
+        let clampedX = min(max(leading.constant, minX), maxX)
+        let clampedY = min(max(top.constant, minY), maxY)
+        if clampedX != leading.constant { leading.constant = clampedX }
+        if clampedY != top.constant { top.constant = clampedY }
+    }
+
+    private func updateDpsBadge(active: Bool, dps: Int, total: Int) {
+        guard let badge = dpsBadge, let label = dpsBadgeLabel else { return }
+        if active {
+            label.text = "DPS \(Self.groupedNumber(dps)) · 总伤害 \(Self.groupedNumber(total))"
+            if badge.isHidden {
+                badge.isHidden = false
+                UIView.animate(withDuration: 0.2) { badge.alpha = 1 }
+            }
+        } else if !badge.isHidden {
+            UIView.animate(withDuration: 0.3, animations: { badge.alpha = 0 }) { _ in
+                badge.isHidden = true
+            }
+        }
+    }
+
+    private static func groupedNumber(_ n: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.groupingSeparator = ","
+        return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+
     // MARK: - 站外链接
 
     private func openExternally(_ url: URL) {
@@ -673,5 +901,30 @@ extension WebViewController: WKUIDelegate {
             completionHandler(alert?.textFields?.first?.text ?? "")
         })
         present(alert, animated: true)
+    }
+}
+
+// MARK: - DPS 悬浮窗消息接收
+
+extension WebViewController: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "dpsMeter", let body = message.body as? [String: Any] else { return }
+        let active = (body["active"] as? Bool) ?? ((body["active"] as? NSNumber)?.boolValue ?? false)
+        let dps = (body["dps"] as? NSNumber)?.intValue ?? 0
+        let total = (body["total"] as? NSNumber)?.intValue ?? 0
+        updateDpsBadge(active: active, dps: dps, total: total)
+    }
+}
+
+/// 避免 WKUserContentController 强引用 WebViewController 造成循环引用
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }
