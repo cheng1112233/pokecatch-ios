@@ -59,6 +59,27 @@ final class WebViewController: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var canBecomeFirstResponder: Bool { true }
 
+    // MARK: - 沉浸模式（隐藏顶部状态栏）
+
+    private static let immersiveDefaultsKey = "immersiveModeEnabled"
+
+    /// 默认开启沉浸模式（隐藏状态栏）；可在摇一摇菜单里切换
+    private var isImmersiveMode: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.immersiveDefaultsKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: Self.immersiveDefaultsKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.immersiveDefaultsKey)
+            setNeedsStatusBarAppearanceUpdate()
+            // 状态栏显隐会改变安全区，重新布局让网页内容跟着上下移动
+            UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        }
+    }
+
+    override var prefersStatusBarHidden: Bool { isImmersiveMode }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = themeColor
@@ -274,6 +295,12 @@ final class WebViewController: UIViewController {
         }
         restore.isEnabled = !snapshots.isEmpty
         sheet.addAction(restore)
+
+        sheet.addAction(UIAlertAction(title: isImmersiveMode ? "显示状态栏（关闭沉浸模式）" : "隐藏状态栏（开启沉浸模式）", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            self.isImmersiveMode.toggle()
+            self.showToast(self.isImmersiveMode ? "已开启沉浸模式：已隐藏状态栏" : "已关闭沉浸模式：已显示状态栏")
+        })
 
         sheet.addAction(UIAlertAction(title: "刷新页面", style: .default) { [weak self] _ in
             guard let self = self else { return }
