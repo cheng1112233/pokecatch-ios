@@ -555,6 +555,8 @@ final class WebViewController: UIViewController {
       var lastActivity = 0;
       var lastPost = 0;
       var lastPostedKey = "";
+      var lastBattleLogHtml = "";
+      var allyMoves = [];
       var IDLE_RESET_MS = 20000;
       var WINDOW_MS = 10000;
 
@@ -607,13 +609,40 @@ final class WebViewController: UIViewController {
         while (events.length && events[0].t < cut) events.shift();
       }
 
+      // 战斗日志（#battle-log）里招式名的写法：「{我方宝可梦}使出了<b>招式名</b>！」「野生的X使出了<b>招式名</b>！」
+      // 只把非「野生/敌方」前缀的招式记成我方最近用过的招式
+      function onBattleLog(){
+        try {
+          var el = document.querySelector('#battle-log');
+          if (!el) return;
+          var html = el.innerHTML || '';
+          if (html === lastBattleLogHtml) return;
+          lastBattleLogHtml = html;
+          var mm = html.match(/(?:使出了|utilise)\s*<b>([^<]{1,40})<\/b>/);
+          if (!mm) return;
+          var moveName = mm[1].trim();
+          if (!moveName) return;
+          var txt = el.textContent || '';
+          if (/野生|敌方|敌人|sauvage|ennemi/i.test(txt)) return;
+          var t = now();
+          if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { allyMoves = []; }
+          allyMoves.push({ name: moveName, t: t });
+          while (allyMoves.length && (t - allyMoves[0].t) > 12000) allyMoves.shift();
+          if (allyMoves.length > 30) allyMoves = allyMoves.slice(-30);
+        } catch (err) {}
+      }
+
       function snapshot(){
         var t = now();
         var cut = t - WINDOW_MS;
         var sum = 0;
         for (var i = 0; i < events.length; i++) { if (events[i].t >= cut) sum += events[i].d; }
         var active = total > 0 && (t - lastActivity) <= 12000;
-        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active };
+        var moves = [];
+        for (var k = allyMoves.length - 1; k >= 0 && moves.length < 3; k--) {
+          if ((t - allyMoves[k].t) <= 12000 && moves.indexOf(allyMoves[k].name) < 0) moves.push(allyMoves[k].name);
+        }
+        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active, moves: moves };
       }
 
       function post(force){
@@ -622,7 +651,7 @@ final class WebViewController: UIViewController {
           if (!force && (t - lastPost) < 450) return;
           lastPost = t;
           var s = snapshot();
-          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0);
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',');
           if (key === lastPostedKey && !force) return;
           lastPostedKey = key;
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
@@ -646,6 +675,7 @@ final class WebViewController: UIViewController {
           if (!m.addedNodes) continue;
           for (var j = 0; j < m.addedNodes.length; j++) handleNode(m.addedNodes[j]);
         }
+        onBattleLog();
       });
       obs.observe(document.documentElement, { childList: true, subtree: true });
       setInterval(function(){ post(false); }, 500);
@@ -654,6 +684,7 @@ final class WebViewController: UIViewController {
 
     private var dpsBadge: UIView?
     private var dpsBadgeLabel: UILabel?
+    private var dpsMoveLabel: UILabel?
     private var dpsBadgeLeading: NSLayoutConstraint?
     private var dpsBadgeTop: NSLayoutConstraint?
 
@@ -671,13 +702,25 @@ final class WebViewController: UIViewController {
         label.textColor = .white
         label.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         label.translatesAutoresizingMaskIntoConstraints = false
-        badge.addSubview(label)
+
+        let moveLabel = UILabel()
+        moveLabel.textColor = UIColor(white: 1, alpha: 0.92)
+        moveLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        moveLabel.text = "招式 —"
+        moveLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [label, moveLabel])
+        stack.axis = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: badge.topAnchor, constant: 6),
-            label.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -6),
-            label.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: badge.topAnchor, constant: 6),
+            stack.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -12),
         ])
 
         view.addSubview(badge)
@@ -698,6 +741,7 @@ final class WebViewController: UIViewController {
 
         dpsBadge = badge
         dpsBadgeLabel = label
+        dpsMoveLabel = moveLabel
         dpsBadgeLeading = leading
         dpsBadgeTop = top
     }
@@ -735,10 +779,11 @@ final class WebViewController: UIViewController {
         if clampedY != top.constant { top.constant = clampedY }
     }
 
-    private func updateDpsBadge(active: Bool, dps: Int, total: Int) {
+    private func updateDpsBadge(active: Bool, dps: Int, total: Int, moves: [String]) {
         guard let badge = dpsBadge, let label = dpsBadgeLabel else { return }
         if active {
             label.text = "DPS \(Self.groupedNumber(dps)) · 总伤害 \(Self.groupedNumber(total))"
+            dpsMoveLabel?.text = moves.isEmpty ? "招式 —" : "招式 " + moves.joined(separator: " · ")
             if badge.isHidden {
                 badge.isHidden = false
                 UIView.animate(withDuration: 0.2) { badge.alpha = 1 }
@@ -912,7 +957,8 @@ extension WebViewController: WKScriptMessageHandler {
         let active = (body["active"] as? Bool) ?? ((body["active"] as? NSNumber)?.boolValue ?? false)
         let dps = (body["dps"] as? NSNumber)?.intValue ?? 0
         let total = (body["total"] as? NSNumber)?.intValue ?? 0
-        updateDpsBadge(active: active, dps: dps, total: total)
+        let moves = (body["moves"] as? [String]) ?? []
+        updateDpsBadge(active: active, dps: dps, total: total, moves: moves)
     }
 }
 
