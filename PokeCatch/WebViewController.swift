@@ -62,6 +62,8 @@ final class WebViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = themeColor
+        // 屏幕常亮：玩的时候不自动锁屏（锁屏会导致网页挂机中断）
+        UIApplication.shared.isIdleTimerDisabled = true
         configureWebView()
         layoutViews()
         loadHome()
@@ -69,6 +71,7 @@ final class WebViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        UIApplication.shared.isIdleTimerDisabled = true
         becomeFirstResponder()
     }
 
@@ -93,8 +96,8 @@ final class WebViewController: UIViewController {
         webView.scrollView.backgroundColor = themeColor
         webView.backgroundColor = themeColor
         webView.isOpaque = false
-        // 支持从屏幕左边缘右滑返回上一页
-        webView.allowsBackForwardNavigationGestures = true
+        // 防误触：关闭「屏幕左边缘右滑返回上一页」手势（战斗中容易滑一下退出去）
+        webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         if #available(iOS 16.4, *) {
             // 可用 Mac 的 Safari「开发」菜单检查此 WebView（仅调试用，不影响运行）
@@ -244,16 +247,258 @@ final class WebViewController: UIViewController {
         loadHome()
     }
 
-    // MARK: - 摇一摇刷新
+    // MARK: - 摇一摇快捷菜单（刷新 / 存档快照）
 
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         guard motion == .motionShake else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if webView.url == nil {
-            loadHome()
-        } else {
-            webView.reload()
+        showShakeMenu()
+    }
+
+    private func showShakeMenu() {
+        guard presentedViewController == nil else { return }
+
+        let sheet = UIAlertController(title: nil, message: "摇一摇快捷菜单", preferredStyle: .actionSheet)
+
+        sheet.addAction(UIAlertAction(title: "保存存档快照", style: .default) { [weak self] _ in
+            self?.takeSnapshot()
+        })
+
+        let snapshots = loadSnapshots()
+        let restore = UIAlertAction(
+            title: snapshots.isEmpty ? "恢复存档快照（暂无快照）" : "恢复存档快照（\(snapshots.count) 个）",
+            style: .default
+        ) { [weak self] _ in
+            self?.showRestorePicker()
+        }
+        restore.isEnabled = !snapshots.isEmpty
+        sheet.addAction(restore)
+
+        sheet.addAction(UIAlertAction(title: "刷新页面", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            if self.webView.url == nil {
+                self.loadHome()
+            } else {
+                self.webView.reload()
+            }
+        })
+
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        present(sheet, animated: true)
+    }
+
+    // MARK: - 存档快照（时间机器）
+
+    /// 一条本地存档快照：抓取当时页面 localStorage 里的全部键值（游戏存档、设置都在里面）
+    private struct Snapshot: Codable {
+        let id: UUID
+        let date: Date
+        let entries: [String: String]
+    }
+
+    /// 最多保留多少条快照（超出自动删最旧的）
+    private static let snapshotLimit = 10
+
+    private static let snapshotDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter
+    }()
+
+    private var snapshotStoreURL: URL {
+        let fm = FileManager.default
+        let dir = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            ?? fm.temporaryDirectory
+        return dir.appendingPathComponent("PokeCatchSnapshots.json")
+    }
+
+    private func loadSnapshots() -> [Snapshot] {
+        guard let data = try? Data(contentsOf: snapshotStoreURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([Snapshot].self, from: data)) ?? []
+    }
+
+    private func saveSnapshots(_ snapshots: [Snapshot]) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(snapshots) else { return }
+        try? data.write(to: snapshotStoreURL, options: [.atomic])
+    }
+
+    /// 读出当前页面 localStorage 的全部键值
+    private func captureLocalStorage(completion: @escaping ([String: String]?) -> Void) {
+        let js = "(function(){try{var o={};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);o[k]=String(localStorage.getItem(k));}return JSON.stringify(o);}catch(e){return null;}})()"
+        webView.evaluateJavaScript(js) { result, _ in
+            guard
+                let json = result as? String,
+                let data = json.data(using: .utf8),
+                let dict = try? JSONDecoder().decode([String: String].self, from: data)
+            else {
+                completion(nil)
+                return
+            }
+            completion(dict)
+        }
+    }
+
+    /// 用快照内容覆盖当前页面的 localStorage
+    private func applyLocalStorage(_ entries: [String: String], completion: @escaping (Bool) -> Void) {
+        guard
+            let data = try? JSONEncoder().encode(entries),
+            let json = String(data: data, encoding: .utf8),
+            let literalData = try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed]),
+            let literal = String(data: literalData, encoding: .utf8)
+        else {
+            completion(false)
+            return
+        }
+        let js = "(function(){try{var d=\(literal);var ks=[];for(var i=0;i<localStorage.length;i++){ks.push(localStorage.key(i));}ks.forEach(function(k){localStorage.removeItem(k);});Object.keys(d).forEach(function(k){localStorage.setItem(k,d[k]);});return 'ok';}catch(e){return 'err';}})()"
+        webView.evaluateJavaScript(js) { result, _ in
+            completion((result as? String) == "ok")
+        }
+    }
+
+    private func takeSnapshot() {
+        captureLocalStorage { [weak self] entries in
+            guard let self = self else { return }
+            guard let entries = entries else {
+                self.showToast("读取存档失败：页面还没加载好，稍后再试")
+                return
+            }
+            guard !entries.isEmpty else {
+                self.showToast("当前没有可保存的存档（进游戏玩一会儿再试）")
+                return
+            }
+            var snapshots = self.loadSnapshots()
+            snapshots.insert(Snapshot(id: UUID(), date: Date(), entries: entries), at: 0)
+            if snapshots.count > Self.snapshotLimit {
+                snapshots = Array(snapshots.prefix(Self.snapshotLimit))
+            }
+            self.saveSnapshots(snapshots)
+            let time = Self.snapshotDateFormatter.string(from: Date())
+            self.showToast("已保存存档快照（\(time)），共 \(snapshots.count) 个，最多保留 \(Self.snapshotLimit) 个")
+        }
+    }
+
+    private func showRestorePicker() {
+        let snapshots = loadSnapshots()
+        guard !snapshots.isEmpty else { return }
+
+        let sheet = UIAlertController(
+            title: "选择要恢复的快照",
+            message: "恢复前会先把当前进度自动备份一次",
+            preferredStyle: .actionSheet
+        )
+
+        for snapshot in snapshots {
+            let time = Self.snapshotDateFormatter.string(from: snapshot.date)
+            let title = "\(time) · \(snapshot.entries.count) 项数据"
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.confirmRestore(snapshot)
+            })
+        }
+
+        sheet.addAction(UIAlertAction(title: "删除全部快照", style: .destructive) { [weak self] _ in
+            self?.saveSnapshots([])
+            self?.showToast("已删除全部快照")
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        present(sheet, animated: true)
+    }
+
+    private func confirmRestore(_ snapshot: Snapshot) {
+        let time = Self.snapshotDateFormatter.string(from: snapshot.date)
+        let alert = UIAlertController(
+            title: "恢复到 \(time) 的快照？",
+            message: "当前进度会先自动备份成一条新快照，然后页面会刷新。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "恢复", style: .destructive) { [weak self] _ in
+            self?.restore(snapshot)
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func restore(_ snapshot: Snapshot) {
+        captureLocalStorage { [weak self] current in
+            guard let self = self else { return }
+            // 恢复前先把当前进度自动备份一条，防止点错还能吃「后悔药」
+            var snapshots = self.loadSnapshots()
+            if let current = current, !current.isEmpty {
+                snapshots.insert(Snapshot(id: UUID(), date: Date(), entries: current), at: 0)
+                if snapshots.count > Self.snapshotLimit {
+                    snapshots = Array(snapshots.prefix(Self.snapshotLimit))
+                }
+                self.saveSnapshots(snapshots)
+            }
+            self.applyLocalStorage(snapshot.entries) { ok in
+                DispatchQueue.main.async {
+                    if ok {
+                        self.loadHome()
+                        self.showToast("已恢复到 \(Self.snapshotDateFormatter.string(from: snapshot.date)) 的存档")
+                    } else {
+                        self.showToast("恢复失败：页面还没加载好，稍后再试")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 轻提示（Toast）
+
+    private func showToast(_ text: String) {
+        let container = UIView()
+        container.backgroundColor = UIColor(white: 0.08, alpha: 0.92)
+        container.layer.cornerRadius = 12
+        container.layer.borderWidth = 1
+        container.layer.borderColor = accentColor.withAlphaComponent(0.6).cgColor
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.isUserInteractionEnabled = false
+        container.alpha = 0
+
+        let label = UILabel()
+        label.text = text
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(label)
+        view.addSubview(container)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+
+            container.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            container.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            container.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
+            container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -80),
+        ])
+
+        UIView.animate(withDuration: 0.2) { container.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+            UIView.animate(withDuration: 0.3, animations: { container.alpha = 0 }) { _ in
+                container.removeFromSuperview()
+            }
         }
     }
 
