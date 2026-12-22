@@ -10,8 +10,10 @@ on:
 
 jobs:
   build:
-    # GitHub 自带的 macOS 构建机；若某天该镜像下线，可改成 macos-14 / macos-15 等可用标签
-    runs-on: macos-latest
+    # GitHub 自带的 macOS 构建机。
+    # 注意：macos-latest 目前是 arm64（M 系列）小规格机器，排队很慢（实测 15 分钟都分不到机器会被取消）；
+    # macos-15-intel 是 Intel 4 核 / 14 GB，队列快得多。如该标签未来下线，可换 macos-26-intel。
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout
