@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 import SafariServices
 
-/// 主界面：全屏 WKWebView，承载 https://pokecatch-online.app
+/// 主界面：WKWebView 承载 https://pokecatch-online.app（布局限制在安全区内，不压状态栏）
 ///
 /// 设计要点：
 /// - 使用 WKWebsiteDataStore.default()，本地 localStorage / IndexedDB 会持久保存（不登录也能留住存档）
@@ -115,14 +115,16 @@ final class WebViewController: UIViewController {
         view.addSubview(spinner)
 
         NSLayoutConstraint.activate([
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: view.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            // 约束到安全区：网页内容从状态栏下方开始、到 Home 指示条上方结束，
+            // 避免顶部的设置齿轮、金币等按钮被 iPhone 状态栏盖住点不到
+            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
 
-            progressBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            progressBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            progressBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            progressBar.leadingAnchor.constraint(equalTo: webView.leadingAnchor),
+            progressBar.trailingAnchor.constraint(equalTo: webView.trailingAnchor),
+            progressBar.topAnchor.constraint(equalTo: webView.topAnchor),
             progressBar.heightAnchor.constraint(equalToConstant: 2),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
