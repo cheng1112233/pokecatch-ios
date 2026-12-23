@@ -562,6 +562,8 @@ final class WebViewController: UIViewController {
       var sawEnemyThisBattle = false;
       var noEnemySince = 0;
       var battleOver = false;
+      var levelStart = 0;       // 本关第一次造成伤害的时间（用于开局 DPS 不被 10 秒窗口稀释）
+      var peakDps = 0;          // 本关峰值 DPS
       var IDLE_RESET_MS = 20000;
       var WINDOW_MS = 10000;
       var MAX_RECORDS = 10;
@@ -603,6 +605,14 @@ final class WebViewController: UIViewController {
         levelRecords = {};
         cur = null;
         lastPostedKey = "";
+        levelStart = 0;
+        peakDps = 0;
+      }
+
+      // 清掉「最近 10 秒窗口」的 DPS/累计（过关时与明细一起归零）
+      function resetDpsWindow(){
+        events = [];
+        total = 0;
       }
 
       // 上一招收尾：把它吃到的伤害累加进本关明细
@@ -624,8 +634,9 @@ final class WebViewController: UIViewController {
         if (!isDealtToEnemy(node)) return;
         var t = now();
         if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) {
-          events = []; total = 0; allyMoves = []; resetLevel();
+          resetDpsWindow(); allyMoves = []; resetLevel();
         }
+        if (!levelStart) levelStart = t;
         lastActivity = t;
         total += v;
         events.push({ t: t, d: v });
@@ -650,6 +661,7 @@ final class WebViewController: UIViewController {
           if (/(通过了第|franchi|挑战结束|Fin de la run|你打败了|Tu as battu|通关|battue)/i.test(txt)) {
             closeCur();
             resetLevel();
+            resetDpsWindow();
             lastPostedKey = "";
             return;
           }
@@ -661,10 +673,10 @@ final class WebViewController: UIViewController {
           if (/野生|敌方|敌人|sauvage|ennemi/i.test(txt)) return;
           var t = now();
           if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) {
-            events = []; total = 0; allyMoves = []; resetLevel();
+            resetDpsWindow(); allyMoves = []; resetLevel();
           }
-          // 上一关打完（敌人消失了一会儿）：新一关的第一招 -> 明细归零
-          if (battleOver) { resetLevel(); battleOver = false; sawEnemyThisBattle = false; }
+          // 上一关打完（敌人消失了一会儿）：新一关的第一招 -> 明细与 DPS 一起归零
+          if (battleOver) { resetLevel(); resetDpsWindow(); battleOver = false; sawEnemyThisBattle = false; lastPostedKey = ""; }
           closeCur();
           cur = { n: attacker || '?', m: moveName, d: 0, t: t };
           allyMoves.push({ name: moveName, t: t });
@@ -713,12 +725,17 @@ final class WebViewController: UIViewController {
         var sum = 0;
         for (var i = 0; i < events.length; i++) { if (events[i].t >= cut) sum += events[i].d; }
         var active = total > 0 && (t - lastActivity) <= 12000;
+        // 开局不足 10 秒时按实际经过时长算，不拿 10 秒去稀释
+        var span = WINDOW_MS;
+        if (levelStart && (t - levelStart) < WINDOW_MS) span = Math.max(1000, t - levelStart);
+        var dpsNow = active ? Math.round(sum / (span / 1000)) : 0;
+        if (dpsNow > peakDps) peakDps = dpsNow;
         var moves = [];
         for (var k = allyMoves.length - 1; k >= 0 && moves.length < 3; k--) {
           if ((t - allyMoves[k].t) <= 12000 && moves.indexOf(allyMoves[k].name) < 0) moves.push(allyMoves[k].name);
         }
         var rec = recordsSummary();
-        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count };
+        return { dps: dpsNow, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count, peak: peakDps };
       }
 
       function post(force){
@@ -727,7 +744,7 @@ final class WebViewController: UIViewController {
           if (!force && (t - lastPost) < 450) return;
           lastPost = t;
           var s = snapshot();
-          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount;
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount + '|' + s.peak;
           if (key === lastPostedKey && !force) return;
           lastPostedKey = key;
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
@@ -772,6 +789,7 @@ final class WebViewController: UIViewController {
     private var dpsRecords: [(name: String, move: String, dmg: Int)] = []
     private var dpsRecordsTotal: Int = 0
     private var dpsRecordsCount: Int = 0
+    private var dpsPeakDps: Int = 0
     private let dpsDetailWidth: CGFloat = 292
 
     private func setupDpsBadge() {
@@ -1028,10 +1046,18 @@ final class WebViewController: UIViewController {
             let right = UILabel()
             right.numberOfLines = 1
             right.textAlignment = .right
-            right.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
-            right.textColor = gold
-            right.text = Self.groupedNumber(r.dmg)
             right.translatesAutoresizingMaskIntoConstraints = false
+            let share = dpsRecordsTotal > 0 ? Int((Double(r.dmg) / Double(dpsRecordsTotal) * 100).rounded()) : 0
+            let rightText = NSMutableAttributedString()
+            rightText.append(NSAttributedString(string: Self.groupedNumber(r.dmg), attributes: [
+                .foregroundColor: gold,
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
+            ]))
+            rightText.append(NSAttributedString(string: " \(share)%", attributes: [
+                .foregroundColor: UIColor(white: 1, alpha: 0.45),
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium),
+            ]))
+            right.attributedText = rightText
             right.setContentCompressionResistancePriority(.required, for: .horizontal)
             right.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -1043,8 +1069,9 @@ final class WebViewController: UIViewController {
         }
         if let footer = dpsDetailFooter {
             footer.isHidden = false
-            var txt = "本关合计 " + Self.groupedNumber(dpsRecordsTotal)
-            if dpsRecordsCount > dpsRecords.count { txt += "（共 \(dpsRecordsCount) 条，只列前 \(dpsRecords.count)）" }
+            footer.numberOfLines = 0
+            var txt = "本关合计 " + Self.groupedNumber(dpsRecordsTotal) + " · 峰值 DPS " + Self.groupedNumber(dpsPeakDps)
+            if dpsRecordsCount > dpsRecords.count { txt += "\n共 \(dpsRecordsCount) 条，只列前 \(dpsRecords.count)" }
             footer.text = txt
         }
     }
@@ -1082,7 +1109,7 @@ final class WebViewController: UIViewController {
     private func updateDpsBadge(active: Bool, dps: Int, total: Int, moves: [String]) {
         guard let badge = dpsBadge, let label = dpsBadgeLabel else { return }
         if active {
-            label.text = "DPS \(Self.groupedNumber(dps)) · 总伤害 \(Self.groupedNumber(total))"
+            label.text = "DPS \(Self.groupedNumber(dps)) · 本关 \(Self.groupedNumber(total))"
             dpsMoveLabel?.text = moves.isEmpty ? "招式 —" : "招式 " + moves.joined(separator: " · ")
             if badge.isHidden {
                 badge.isHidden = false
@@ -1272,6 +1299,7 @@ extension WebViewController: WKScriptMessageHandler {
         dpsRecords = recs
         dpsRecordsTotal = (body["recTotal"] as? NSNumber)?.intValue ?? 0
         dpsRecordsCount = (body["recCount"] as? NSNumber)?.intValue ?? 0
+        dpsPeakDps = (body["peak"] as? NSNumber)?.intValue ?? dpsPeakDps
         updateDpsBadge(active: active, dps: dps, total: total, moves: moves)
         if let panel = dpsDetailPanel, !panel.isHidden {
             rebuildDpsDetailRows()
