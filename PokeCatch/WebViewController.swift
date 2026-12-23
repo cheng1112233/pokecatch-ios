@@ -1360,6 +1360,7 @@ final class WebViewController: UIViewController {
             l.text = "这一关还没有记录，进战斗打一下看看"
             stack.addArrangedSubview(l)
             dpsDetailFooter?.isHidden = true
+            rebuildDpsHistoryRows()
             return
         }
         let gold = UIColor(red: 1, green: 0.82, blue: 0.32, alpha: 1)
