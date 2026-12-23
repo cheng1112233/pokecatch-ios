@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import SafariServices
+import UniformTypeIdentifiers
 
 /// 主界面：WKWebView 承载 https://pokecatch-online.app（布局限制在安全区内，不压状态栏）
 ///
@@ -307,6 +308,14 @@ final class WebViewController: UIViewController {
         restore.isEnabled = !snapshots.isEmpty
         sheet.addAction(restore)
 
+        sheet.addAction(UIAlertAction(title: "导入存档（从文件）…", style: .default) { [weak self] _ in
+            self?.importSaveFromFile()
+        })
+
+        sheet.addAction(UIAlertAction(title: "导出存档到文件…", style: .default) { [weak self] _ in
+            self?.exportSaveToFile()
+        })
+
         sheet.addAction(UIAlertAction(title: isImmersiveMode ? "显示状态栏（关闭沉浸模式）" : "隐藏状态栏（开启沉浸模式）", style: .default) { [weak self] _ in
             guard let self = self else { return }
             self.isImmersiveMode.toggle()
@@ -473,6 +482,12 @@ final class WebViewController: UIViewController {
     }
 
     private func restore(_ snapshot: Snapshot) {
+        let time = Self.snapshotDateFormatter.string(from: snapshot.date)
+        restoreEntries(snapshot.entries, toastText: "已恢复到 \(time) 的存档")
+    }
+
+    /// 用任意一组 localStorage 键值覆盖当前进度（快照恢复 / 文件导入共用；覆盖前先自动备份当前进度）
+    private func restoreEntries(_ entries: [String: String], toastText: String) {
         captureLocalStorage { [weak self] current in
             guard let self = self else { return }
             // 恢复前先把当前进度自动备份一条，防止点错还能吃「后悔药」
@@ -484,17 +499,126 @@ final class WebViewController: UIViewController {
                 }
                 self.saveSnapshots(snapshots)
             }
-            self.applyLocalStorage(snapshot.entries) { ok in
+            self.applyLocalStorage(entries) { ok in
                 DispatchQueue.main.async {
                     if ok {
                         self.loadHome()
-                        self.showToast("已恢复到 \(Self.snapshotDateFormatter.string(from: snapshot.date)) 的存档")
+                        self.showToast(toastText)
                     } else {
                         self.showToast("恢复失败：页面还没加载好，稍后再试")
                     }
                 }
             }
         }
+    }
+
+    // MARK: - 存档文件导入 / 导出
+
+    /// 导出文件的内容格式（和快照一样，核心是 localStorage 的全部键值）
+    private struct SaveExport: Codable {
+        let app: String
+        let type: String
+        let version: Int
+        let exportedAt: Date
+        let entries: [String: String]
+    }
+
+    /// 把当前存档导出成 JSON 文件，用系统分享面板存到「文件」/ 发微信 / 发电脑
+    private func exportSaveToFile() {
+        captureLocalStorage { [weak self] entries in
+            guard let self = self else { return }
+            guard let entries = entries else {
+                self.showToast("读取存档失败：页面还没加载好，稍后再试")
+                return
+            }
+            guard !entries.isEmpty else {
+                self.showToast("当前没有可导出的存档（进游戏玩一会儿再试）")
+                return
+            }
+            DispatchQueue.main.async {
+                let payload = SaveExport(app: "PokeCatch", type: "pokecatch-save", version: 1, exportedAt: Date(), entries: entries)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                encoder.dateEncodingStrategy = .iso8601
+                guard let data = try? encoder.encode(payload) else {
+                    self.showToast("导出失败：生成文件出错")
+                    return
+                }
+                let df = DateFormatter()
+                df.dateFormat = "yyyyMMdd_HHmmss"
+                let name = "PokeCatch存档_\(df.string(from: Date())).json"
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                do {
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    self.showToast("导出失败：写文件出错")
+                    return
+                }
+                let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                if let pop = share.popoverPresentationController {
+                    pop.sourceView = self.view
+                    pop.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
+                }
+                self.present(share, animated: true)
+            }
+        }
+    }
+
+    /// 打开系统「文件」选择器，选一个之前导出的存档 JSON 导入
+    private func importSaveFromFile() {
+        guard presentedViewController == nil else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .plainText, .data], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
+    }
+
+    private func handleImportedSave(at url: URL) {
+        let needStop = url.startAccessingSecurityScopedResource()
+        defer { if needStop { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let entries = Self.parseSaveEntries(from: data) else {
+            showToast("导入失败：这不是本 App 导出的存档文件（或文件已损坏）")
+            return
+        }
+        let alert = UIAlertController(
+            title: "导入这个存档？",
+            message: "文件里有 \(entries.count) 项数据。导入会覆盖当前进度（覆盖前会自动把当前进度备份成一条快照）。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "导入并覆盖", style: .destructive) { [weak self] _ in
+            self?.restoreEntries(entries, toastText: "已导入存档文件并生效")
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    /// 能识别三种格式：① 本 App 导出的存档文件（{app,type,entries}）② 快照（{id,date,entries} 或数组）③ 直接是 localStorage 键值字典
+    private static func parseSaveEntries(from data: Data) -> [String: String]? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        if let arr = obj as? [[String: Any]] {
+            for item in arr {
+                if let entries = entriesFromDict(item) { return entries }
+            }
+            return nil
+        }
+        if let dict = obj as? [String: Any] {
+            return entriesFromDict(dict)
+        }
+        return nil
+    }
+
+    private static func entriesFromDict(_ dict: [String: Any]) -> [String: String]? {
+        if let entries = dict["entries"] as? [String: String], !entries.isEmpty { return entries }
+        if let anyEntries = dict["entries"] as? [String: Any] {
+            var out: [String: String] = [:]
+            for (k, v) in anyEntries { if let sv = v as? String { out[k] = sv } }
+            if !out.isEmpty { return out }
+        }
+        // 直接就是 localStorage 键值字典：要求所有值都是字符串
+        var out: [String: String] = [:]
+        for (k, v) in dict { if let sv = v as? String { out[k] = sv } }
+        if !out.isEmpty && out.count == dict.count { return out }
+        return nil
     }
 
     // MARK: - 轻提示（Toast）
@@ -1343,6 +1467,17 @@ extension WebViewController: WKScriptMessageHandler {
             rebuildDpsDetailRows()
             view.layoutIfNeeded()
             positionDpsDetailPanel()
+        }
+    }
+}
+
+// MARK: - 导入存档：系统文件选择器回调
+
+extension WebViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.handleImportedSave(at: url)
         }
     }
 }
