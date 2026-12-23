@@ -695,6 +695,9 @@ final class WebViewController: UIViewController {
       var IDLE_RESET_MS = 20000;
       var WINDOW_MS = 10000;
       var MAX_RECORDS = 10;
+      var HISTORY_MAX = 10;
+      var history = [];         // 最近 10 关的战绩（新的在前，用来横向对比）
+      var runArchived = false;  // 本关是否已经记进历史
       var ATTACH_MS = 15000;    // 飘字最远能归属到多久之前的出招
       var LOG_LAG_MS = 240;     // 飘字等多久再归属（让战斗日志先写出来）
 
@@ -742,7 +745,38 @@ final class WebViewController: UIViewController {
         } catch (err) { return true; }
       }
 
+      // ---- 历史战绩：每过一关把这一关的结果存一条，最多留 10 条 ----
+      function loadHistory(){
+        try {
+          var raw = localStorage.getItem('pcDpsHistory');
+          if (!raw) return;
+          var arr = JSON.parse(raw);
+          if (arr && arr.length) history = arr.slice(0, HISTORY_MAX);
+        } catch (err) {}
+      }
+
+      function saveHistory(){
+        try { localStorage.setItem('pcDpsHistory', JSON.stringify(history.slice(0, HISTORY_MAX))); } catch (err) {}
+      }
+
+      function archiveRun(){
+        try {
+          if (runArchived) return;
+          var rec = recordsSummary();
+          if (!rec.total) return;
+          var top = rec.list.length ? rec.list[0] : null;
+          history.unshift({
+            t: now(), total: rec.total, peak: peakDps, casts: castCount,
+            n: top ? top[0] : '', d: top ? top[1] : 0, cnt: rec.count
+          });
+          if (history.length > HISTORY_MAX) history = history.slice(0, HISTORY_MAX);
+          runArchived = true;
+          saveHistory();
+        } catch (err) {}
+      }
+
       function resetLevelAll(){
+        runArchived = false;
         levelRecords = {};
         latestCast = null;
         pending = [];
@@ -835,7 +869,14 @@ final class WebViewController: UIViewController {
         var t = now();
         if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { resetDpsWindow(); allyMoves = []; }
         // 上一关打完（敌人消失了一会儿）：新一关的第一招 -> 明细与 DPS 一起归零
-        if (battleOver) { resetLevelAll(); resetDpsWindow(); battleOver = false; sawEnemyThisBattle = false; }
+        if (battleOver) {
+          flushPending();
+          archiveRun();
+          resetLevelAll();
+          resetDpsWindow();
+          battleOver = false;
+          sawEnemyThisBattle = false;
+        }
         latestCast = { n: attacker, m: moveName, t: t };
         castCount++;
         allyMoves.push({ name: moveName, t: t });
@@ -856,6 +897,7 @@ final class WebViewController: UIViewController {
           var txt = stripTags(html);
           if (/(通过了第|franchi|挑战结束|Fin de la run|你打败了|Tu as battu|通关|battue)/i.test(txt)) {
             flushPending();
+            archiveRun();
             resetLevelAll();
             resetDpsWindow();
             return;
@@ -981,7 +1023,12 @@ final class WebViewController: UIViewController {
           if ((t - allyMoves[k].t) <= 12000 && moves.indexOf(allyMoves[k].name) < 0) moves.push(allyMoves[k].name);
         }
         var rec = recordsSummary();
-        return { dps: dpsNow, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count, peak: peakDps, loose: loose, casts: castCount };
+        var hist = [];
+        for (var h = 0; h < history.length && h < HISTORY_MAX; h++) {
+          var it = history[h];
+          hist.push([it.t, it.total, it.peak, it.casts, it.n, it.d]);
+        }
+        return { dps: dpsNow, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count, peak: peakDps, loose: loose, casts: castCount, history: hist };
       }
 
       function post(force){
@@ -990,7 +1037,7 @@ final class WebViewController: UIViewController {
           if (!force && (t - lastPost) < 450) return;
           lastPost = t;
           var s = snapshot();
-          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount + '|' + s.peak + '|' + s.loose + '|' + s.casts;
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount + '|' + s.peak + '|' + s.loose + '|' + s.casts + '|' + JSON.stringify(s.history);
           if (key === lastPostedKey && !force) return;
           lastPostedKey = key;
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
@@ -1017,6 +1064,7 @@ final class WebViewController: UIViewController {
       });
       obs.observe(document.documentElement, { childList: true, subtree: true });
 
+      loadHistory();
       hookLogElement();
       pollLog();
 
@@ -1048,6 +1096,15 @@ final class WebViewController: UIViewController {
     private var dpsPeakDps: Int = 0
     private var dpsLoose: Int = 0
     private var dpsCasts: Int = 0
+    private var dpsHistory: [(ts: Date, total: Int, peak: Int, casts: Int, top: String, topDmg: Int)] = []
+    private var dpsHistoryStack: UIStackView?
+    private var dpsHistoryTitle: UILabel?
+    private var dpsHistorySep: UIView?
+    private static let dpsTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
     private let dpsDetailWidth: CGFloat = 292
 
     private func setupDpsBadge() {
@@ -1236,7 +1293,26 @@ final class WebViewController: UIViewController {
         footer.translatesAutoresizingMaskIntoConstraints = false
         footer.isHidden = true
 
-        let stack = UIStackView(arrangedSubviews: [head, sep, rows, footer])
+        let histSep = UIView()
+        histSep.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        histSep.translatesAutoresizingMaskIntoConstraints = false
+        histSep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        histSep.isHidden = true
+
+        let histTitle = UILabel()
+        histTitle.textColor = UIColor(white: 1, alpha: 0.6)
+        histTitle.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        histTitle.text = "最近 10 关（对比）"
+        histTitle.translatesAutoresizingMaskIntoConstraints = false
+        histTitle.isHidden = true
+
+        let histRows = UIStackView()
+        histRows.axis = .vertical
+        histRows.alignment = .fill
+        histRows.spacing = 3
+        histRows.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [head, sep, rows, footer, histSep, histTitle, histRows])
         stack.axis = .vertical
         stack.alignment = .fill
         stack.spacing = 6
@@ -1259,6 +1335,9 @@ final class WebViewController: UIViewController {
 
         dpsDetailPanel = panel
         dpsDetailStack = rows
+        dpsHistoryStack = histRows
+        dpsHistoryTitle = histTitle
+        dpsHistorySep = histSep
         dpsDetailTitle = title
         dpsDetailFooter = footer
         dpsDetailLeading = leading
@@ -1352,6 +1431,73 @@ final class WebViewController: UIViewController {
             if dpsRecordsCount > dpsRecords.count { txt += "\n共 \(dpsRecordsCount) 只，只列前 \(dpsRecords.count)" }
             if dpsLoose > 0 { txt += "\n另有 " + Self.groupedNumber(dpsLoose) + " 伤害未归属招式（反击/连击）" }
             footer.text = txt
+        }
+        rebuildDpsHistoryRows()
+    }
+
+    private func rebuildDpsHistoryRows() {
+        guard let stack = dpsHistoryStack else { return }
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let hasHistory = !dpsHistory.isEmpty
+        dpsHistorySep?.isHidden = !hasHistory
+        dpsHistoryTitle?.isHidden = !hasHistory
+        dpsHistoryTitle?.text = "最近 \(dpsHistory.count) 关（对比）"
+        guard hasHistory else { return }
+
+        let gray = UIColor(white: 1, alpha: 0.45)
+        let gold = UIColor(red: 1.0, green: 0.83, blue: 0.35, alpha: 1.0)
+        for (i, h) in dpsHistory.enumerated() {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .firstBaseline
+            row.spacing = 6
+
+            let left = UILabel()
+            left.numberOfLines = 1
+            left.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let lt = NSMutableAttributedString()
+            lt.append(NSAttributedString(string: "\(dpsHistory.count - i). ", attributes: [
+                .foregroundColor: gray,
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            ]))
+            lt.append(NSAttributedString(string: Self.dpsTimeFormatter.string(from: h.ts) + " ", attributes: [
+                .foregroundColor: gray,
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            ]))
+            lt.append(NSAttributedString(string: Self.groupedNumber(h.total), attributes: [
+                .foregroundColor: gold.withAlphaComponent(0.95),
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+            ]))
+            // 和上一关（更早那一关）比较
+            if i + 1 < dpsHistory.count {
+                let prev = dpsHistory[i + 1].total
+                let delta = h.total - prev
+                if delta != 0 {
+                    lt.append(NSAttributedString(string: (delta > 0 ? " ▲" : " ▼") + Self.groupedNumber(abs(delta)), attributes: [
+                        .foregroundColor: delta > 0 ? UIColor(red: 0.45, green: 0.9, blue: 0.55, alpha: 1) : UIColor(red: 1, green: 0.45, blue: 0.45, alpha: 1),
+                        .font: UIFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold),
+                    ]))
+                }
+            }
+            left.attributedText = lt
+
+            let right = UILabel()
+            right.numberOfLines = 1
+            right.lineBreakMode = .byTruncatingTail
+            right.textAlignment = .right
+            var rt = "峰 " + Self.groupedNumber(h.peak)
+            if !h.top.isEmpty { rt += " · " + h.top }
+            right.text = rt
+            right.textColor = UIColor(white: 1, alpha: 0.5)
+            right.font = .systemFont(ofSize: 9.5, weight: .medium)
+
+            row.addArrangedSubview(left)
+            let sp = UIView()
+            sp.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            row.addArrangedSubview(sp)
+            row.addArrangedSubview(right)
+            right.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            stack.addArrangedSubview(row)
         }
     }
 
@@ -1587,6 +1733,20 @@ extension WebViewController: WKScriptMessageHandler {
         dpsPeakDps = (body["peak"] as? NSNumber)?.intValue ?? dpsPeakDps
         dpsLoose = (body["loose"] as? NSNumber)?.intValue ?? 0
         dpsCasts = (body["casts"] as? NSNumber)?.intValue ?? 0
+        if let arr = body["history"] as? [[Any]] {
+            var hist: [(ts: Date, total: Int, peak: Int, casts: Int, top: String, topDmg: Int)] = []
+            for item in arr {
+                guard item.count >= 6 else { continue }
+                let ms = (item[0] as? NSNumber)?.doubleValue ?? 0
+                hist.append((Date(timeIntervalSince1970: ms / 1000),
+                             (item[1] as? NSNumber)?.intValue ?? 0,
+                             (item[2] as? NSNumber)?.intValue ?? 0,
+                             (item[3] as? NSNumber)?.intValue ?? 0,
+                             (item[4] as? String) ?? "",
+                             (item[5] as? NSNumber)?.intValue ?? 0))
+            }
+            dpsHistory = hist
+        }
         updateDpsBadge(active: active, dps: dps, total: total, moves: moves)
         if let panel = dpsDetailPanel, !panel.isHidden {
             rebuildDpsDetailRows()
