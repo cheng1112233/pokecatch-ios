@@ -1,0 +1,64 @@
+name: Build unsigned IPA (macos-15)
+
+# 推送到 GitHub 后自动在 GitHub 的 macOS 机器上编译出未签名 IPA（无需自己的 Mac）
+# 也可以在 Actions 页面手动点 "Run workflow"
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # GitHub 自带的 macOS 构建机。
+    # 注意：macos-latest 目前是 arm64（M 系列）小规格机器，排队很慢（实测 15 分钟都分不到机器会被取消）；
+    # macos-15-intel 是 Intel 4 核 / 14 GB，队列快得多。如该标签未来下线，可换 macos-26-intel。
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun -sdk iphoneos --show-sdk-version
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PokeCatch.xcodeproj \
+            -scheme PokeCatch \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release-iphoneos/PokeCatch.app"
+          test -d "$APP_PATH"
+
+          rm -rf Payload PokeCatch-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          chmod +x "Payload/PokeCatch.app/PokeCatch"
+
+          zip -r -q PokeCatch-unsigned.ipa Payload
+          echo "---- IPA 内容 ----"
+          unzip -l PokeCatch-unsigned.ipa | head -40
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokeCatch-unsigned-ipa
+          path: PokeCatch-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
