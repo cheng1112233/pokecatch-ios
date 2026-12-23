@@ -682,7 +682,11 @@ final class WebViewController: UIViewController {
       var lastBattleLogHtml = "";
       var allyMoves = [];       // 我方最近用过的招式（胶囊第二行显示）
       var levelRecords = {};    // 本关累计：key = 名字\u0001招式 -> {n,m,d}
-      var cur = null;           // 当前这次我方出招，等它对应的伤害飘字
+      var latestCast = null;    // 最近一次我方出招 {n,m,t}：后续飘字都算到它头上
+      var loose = 0;            // 没能归属到任何招式的伤害（仍计入 DPS）
+      var pending = [];         // 等日志追上的飘字 {v,t}
+      var castCount = 0;        // 本关记录到的我方出招次数
+      var dmgMap = new Map();   // 飘字节点 -> 上次读到的文字（节点可能被游戏复用）
       var sawEnemyThisBattle = false;
       var noEnemySince = 0;
       var battleOver = false;
@@ -691,6 +695,8 @@ final class WebViewController: UIViewController {
       var IDLE_RESET_MS = 20000;
       var WINDOW_MS = 10000;
       var MAX_RECORDS = 10;
+      var ATTACH_MS = 15000;    // 飘字最远能归属到多久之前的出招
+      var LOG_LAG_MS = 240;     // 飘字等多久再归属（让战斗日志先写出来）
 
       function now(){ return Date.now(); }
 
@@ -700,15 +706,26 @@ final class WebViewController: UIViewController {
         return cleaned ? parseInt(cleaned, 10) : 0;
       }
 
+      function stripTags(s){
+        return String(s == null ? '' : s).replace(/<[^>]*>/g, '');
+      }
+
+      // 飘字的 left/top 是相对 #arena-fx 的，所以敌人中心也按同一个坐标框算
       function enemyCenter(){
         try {
-          var arena = document.querySelector('#arena');
+          var fx = document.querySelector('#arena-fx');
           var enemy = document.querySelector('#enemy-slot .enemy:not(.fxclone)') || document.querySelector('#enemy-slot');
-          if (!arena || !enemy) return null;
-          var a = arena.getBoundingClientRect();
+          if (!enemy) return null;
+          var arena = document.querySelector('#arena');
+          var frame = fx || arena;
+          var f = (frame && frame.getBoundingClientRect) ? frame.getBoundingClientRect() : { left: 0, top: 0 };
           var e = enemy.getBoundingClientRect();
           if (!e.width && !e.height) return null;
-          return { x: e.left - a.left + e.width / 2, y: e.top - a.top + e.height / 2, r: Math.max(140, e.width * 1.1) };
+          return {
+            x: e.left - f.left + e.width / 2,
+            y: e.top - f.top + e.height / 2,
+            r: Math.max(220, e.width * 1.6)
+          };
         } catch (err) { return null; }
       }
 
@@ -725,12 +742,15 @@ final class WebViewController: UIViewController {
         } catch (err) { return true; }
       }
 
-      function resetLevel(){
+      function resetLevelAll(){
         levelRecords = {};
-        cur = null;
-        lastPostedKey = "";
+        latestCast = null;
+        pending = [];
+        loose = 0;
+        castCount = 0;
         levelStart = 0;
         peakDps = 0;
+        lastPostedKey = "";
       }
 
       // 清掉「最近 10 秒窗口」的 DPS/累计（过关时与明细一起归零）
@@ -739,73 +759,163 @@ final class WebViewController: UIViewController {
         total = 0;
       }
 
-      // 上一招收尾：把它吃到的伤害累加进本关明细
-      function closeCur(){
-        if (cur && cur.d > 0) {
-          var key = cur.n + '\u0001' + cur.m;
-          if (!levelRecords[key]) levelRecords[key] = { n: cur.n, m: cur.m, d: 0 };
-          levelRecords[key].d += cur.d;
-        }
-        cur = null;
+      function addToRecords(n, m, v){
+        var key = n + '\u0001' + m;
+        var r = levelRecords[key];
+        if (!r) r = levelRecords[key] = { n: n, m: m, d: 0 };
+        r.d += v;
       }
 
-      function onDmg(node){
-        if (!node || node.__pcDpsCounted) return;
-        if (!node.classList || !node.classList.contains('dmg')) return;
-        node.__pcDpsCounted = true;
-        var v = parseNum(node.textContent);
-        if (!v) return;
-        if (!isDealtToEnemy(node)) return;
+      // 飘字先排队 ~240ms：这游戏的伤害数字常常比战斗日志先出现，
+      // 等日志写下「谁使出了什么」，再把这批伤害算到那只宝可梦的那个招式上。
+      function flushPending(){
+        if (!pending.length) return;
         var t = now();
-        if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) {
-          resetDpsWindow(); allyMoves = []; resetLevel();
+        var rest = [];
+        for (var i = 0; i < pending.length; i++) {
+          var p = pending[i];
+          if ((t - p.t) < LOG_LAG_MS) { rest.push(p); continue; }
+          if (latestCast && (p.t - latestCast.t) >= -600 && (p.t - latestCast.t) <= ATTACH_MS) {
+            addToRecords(latestCast.n, latestCast.m, p.v);
+          } else {
+            loose += p.v;
+          }
         }
+        pending = rest;
+      }
+
+      function countDmg(v){
+        var t = now();
+        if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { resetDpsWindow(); allyMoves = []; }
         if (!levelStart) levelStart = t;
         lastActivity = t;
         total += v;
         events.push({ t: t, d: v });
-        // 飘字算到当前这次出招头上
-        if (cur && (t - cur.t) <= 15000) cur.d += v;
+        pending.push({ v: v, t: t });
+        if (pending.length > 240) pending = pending.slice(-240);
         var cut = t - WINDOW_MS - 5000;
         while (events.length && events[0].t < cut) events.shift();
+        flushPending();
       }
 
-      // 战斗日志（#battle-log）里的两种模板：
-      //   我方：「{我方宝可梦}使出了<b>招式</b>！」
-      //   敌方：「{野生/敌方}{宝可梦}使出了<b>招式</b>！」
-      // 另外「通过了第N层！」「你打败了X！」「挑战结束！」等是过关提示 -> 明细归零
-      function onBattleLog(){
+      // 同一个飘字节点可能被游戏反复复用（改文字而不是新建），
+      // 所以按「节点 + 文字」判断，文字变了就当一次新的伤害。
+      function considerDmg(node){
+        try {
+          if (!node || node.nodeType !== 1) return;
+          if (!node.classList || !node.classList.contains('dmg')) return;
+          var txt = node.textContent || '';
+          if (!txt || !/[0-9]/.test(txt)) return;
+          if (dmgMap.get(node) === txt) return;
+          dmgMap.set(node, txt);
+          var v = parseNum(txt);
+          if (!v) return;
+          if (!isDealtToEnemy(node)) return;
+          countDmg(v);
+        } catch (err) {}
+      }
+
+      function scanDmg(){
+        try {
+          var fx = document.querySelector('#arena-fx');
+          if (!fx || !fx.querySelectorAll) return;
+          var nodes = fx.querySelectorAll('.dmg');
+          for (var i = 0; i < nodes.length; i++) considerDmg(nodes[i]);
+          if (dmgMap.size > 400) {
+            var keep = [];
+            for (var j = 0; j < nodes.length; j++) keep.push(nodes[j]);
+            dmgMap.forEach(function(val, key){
+              if (keep.indexOf(key) < 0 && (!key.isConnected)) dmgMap.delete(key);
+            });
+          }
+        } catch (err) {}
+      }
+
+      function registerCast(attacker, moveName){
+        var t = now();
+        if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { resetDpsWindow(); allyMoves = []; }
+        // 上一关打完（敌人消失了一会儿）：新一关的第一招 -> 明细与 DPS 一起归零
+        if (battleOver) { resetLevelAll(); resetDpsWindow(); battleOver = false; sawEnemyThisBattle = false; }
+        latestCast = { n: attacker, m: moveName, t: t };
+        castCount++;
+        allyMoves.push({ name: moveName, t: t });
+        while (allyMoves.length && (t - allyMoves[0].t) > 12000) allyMoves.shift();
+        if (allyMoves.length > 30) allyMoves = allyMoves.slice(-30);
+      }
+
+      // 战斗日志模板（中文/法语）：{我方宝可梦}使出了 <b>招式</b>！
+      // 也有不带加粗的写法：「{名} utilise {招式} !」，两种都认。
+      // 「通过了第N层！」「你打败了X！」「挑战结束！」等是过关提示 -> 明细归零。
+      function handleLogHtml(html){
+        try {
+          if (html == null) return;
+          html = String(html);
+          if (html === lastBattleLogHtml) return;
+          lastBattleLogHtml = html;
+          if (!html) return;
+          var txt = stripTags(html);
+          if (/(通过了第|franchi|挑战结束|Fin de la run|你打败了|Tu as battu|通关|battue)/i.test(txt)) {
+            flushPending();
+            resetLevelAll();
+            resetDpsWindow();
+            return;
+          }
+          if (/野生的|野生|对手的|敌方|敌人|sauvage|ennemi/i.test(txt)) return;
+          var attacker = '';
+          var moveName = '';
+          // 招式名是这句里最后一段加粗（有的版本会把宝可梦名字也加粗）
+          var bolds = html.match(/<b[^>]*>([^<]{1,40})<\/b>/gi) || [];
+          if (bolds.length) {
+            var lastBold = bolds[bolds.length - 1];
+            var lastAt = html.lastIndexOf(lastBold);
+            moveName = stripTags(lastBold).trim();
+            var head = stripTags(html.slice(0, lastAt < 0 ? 0 : lastAt)).trim();
+            var hm = head.match(/^(.{1,28}?)\s*(?:使出了|使用了|utilise)\s*$/);
+            if (hm) attacker = hm[1].trim();
+            else attacker = head.replace(/(使出了|使用了|utilise)/g, '').trim();
+          }
+          if (!attacker || !moveName) {
+            var fm = txt.match(/^\s*(.{1,28}?)\s*(?:使出了|使用了|utilise)\s*(.{1,40}?)\s*[！!]/);
+            if (fm) {
+              if (!attacker) attacker = fm[1].trim();
+              if (!moveName) moveName = fm[2].trim();
+            }
+          }
+          if (!attacker || !moveName) return;
+          if (attacker.length > 30 || moveName.length > 40) return;
+          registerCast(attacker, moveName);
+        } catch (err) {}
+      }
+
+      // #battle-log 是整段 innerHTML 替换的：直接接管 setter，
+      // 连续快速出招时每一句日志都能拿到（MutationObserver 会被合并、丢中间几句）。
+      function hookLogElement(){
+        try {
+          var el = document.querySelector('#battle-log');
+          if (!el) return false;
+          if (el.__pcLogHooked) return true;
+          var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+          if (!desc || !desc.set || !desc.get) return false;
+          Object.defineProperty(el, 'innerHTML', {
+            configurable: true,
+            enumerable: false,
+            get: function(){ return desc.get.call(el); },
+            set: function(v){
+              desc.set.call(el, v);
+              try { handleLogHtml(v); } catch (err) {}
+            }
+          });
+          el.__pcLogHooked = true;
+          return true;
+        } catch (err) { return false; }
+      }
+
+      function pollLog(){
         try {
           var el = document.querySelector('#battle-log');
           if (!el) return;
-          var html = el.innerHTML || '';
-          if (html === lastBattleLogHtml) return;
-          lastBattleLogHtml = html;
-          var txt = el.textContent || '';
-          if (/(通过了第|franchi|挑战结束|Fin de la run|你打败了|Tu as battu|通关|battue)/i.test(txt)) {
-            closeCur();
-            resetLevel();
-            resetDpsWindow();
-            lastPostedKey = "";
-            return;
-          }
-          var mm = html.match(/^([^<]{1,24}?)(?:使出了| utilise )\s*<b>([^<]{1,40})<\/b>/);
-          if (!mm) return;
-          var attacker = mm[1].trim();
-          var moveName = mm[2].trim();
-          if (!moveName) return;
-          if (/野生|敌方|敌人|sauvage|ennemi/i.test(txt)) return;
-          var t = now();
-          if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) {
-            resetDpsWindow(); allyMoves = []; resetLevel();
-          }
-          // 上一关打完（敌人消失了一会儿）：新一关的第一招 -> 明细与 DPS 一起归零
-          if (battleOver) { resetLevel(); resetDpsWindow(); battleOver = false; sawEnemyThisBattle = false; lastPostedKey = ""; }
-          closeCur();
-          cur = { n: attacker || '?', m: moveName, d: 0, t: t };
-          allyMoves.push({ name: moveName, t: t });
-          while (allyMoves.length && (t - allyMoves[0].t) > 12000) allyMoves.shift();
-          if (allyMoves.length > 30) allyMoves = allyMoves.slice(-30);
+          if (!el.__pcLogHooked) { if (!hookLogElement()) handleLogHtml(el.innerHTML); return; }
+          handleLogHtml(el.innerHTML);
         } catch (err) {}
       }
 
@@ -838,7 +948,6 @@ final class WebViewController: UIViewController {
           var r = levelRecords[k];
           addTo(r.n, r.m, r.d);
         }
-        if (cur && cur.d > 0) addTo(cur.n, cur.m, cur.d);
         var arr = [];
         for (k in byName) if (Object.prototype.hasOwnProperty.call(byName, k)) arr.push(byName[k]);
         arr.sort(function(a, b){ return b.d - a.d; });
@@ -872,7 +981,7 @@ final class WebViewController: UIViewController {
           if ((t - allyMoves[k].t) <= 12000 && moves.indexOf(allyMoves[k].name) < 0) moves.push(allyMoves[k].name);
         }
         var rec = recordsSummary();
-        return { dps: dpsNow, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count, peak: peakDps };
+        return { dps: dpsNow, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count, peak: peakDps, loose: loose, casts: castCount };
       }
 
       function post(force){
@@ -881,7 +990,7 @@ final class WebViewController: UIViewController {
           if (!force && (t - lastPost) < 450) return;
           lastPost = t;
           var s = snapshot();
-          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount + '|' + s.peak;
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount + '|' + s.peak + '|' + s.loose + '|' + s.casts;
           if (key === lastPostedKey && !force) return;
           lastPostedKey = key;
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
@@ -892,10 +1001,10 @@ final class WebViewController: UIViewController {
 
       function handleNode(n){
         if (!n || n.nodeType !== 1) return;
-        if (n.classList && n.classList.contains('dmg')) { onDmg(n); return; }
+        if (n.classList && n.classList.contains('dmg')) { considerDmg(n); return; }
         if (n.querySelectorAll) {
           var ds = n.querySelectorAll('.dmg');
-          for (var i = 0; i < ds.length; i++) onDmg(ds[i]);
+          for (var i = 0; i < ds.length; i++) considerDmg(ds[i]);
         }
       }
 
@@ -905,10 +1014,20 @@ final class WebViewController: UIViewController {
           if (!m.addedNodes) continue;
           for (var j = 0; j < m.addedNodes.length; j++) handleNode(m.addedNodes[j]);
         }
-        onBattleLog();
       });
       obs.observe(document.documentElement, { childList: true, subtree: true });
-      setInterval(function(){ checkBattle(); post(false); }, 500);
+
+      hookLogElement();
+      pollLog();
+
+      // 飘字位置/文字可能原地变化，定时扫一遍补上；顺手处理等日志的伤害
+      setInterval(function(){
+        checkBattle();
+        flushPending();
+        scanDmg();
+        pollLog();
+      }, 110);
+      setInterval(function(){ post(false); }, 500);
     })();
     """#
 
@@ -927,6 +1046,8 @@ final class WebViewController: UIViewController {
     private var dpsRecordsTotal: Int = 0
     private var dpsRecordsCount: Int = 0
     private var dpsPeakDps: Int = 0
+    private var dpsLoose: Int = 0
+    private var dpsCasts: Int = 0
     private let dpsDetailWidth: CGFloat = 292
 
     private func setupDpsBadge() {
@@ -1214,7 +1335,7 @@ final class WebViewController: UIViewController {
             // 第二行：这只宝可梦用过的招式及各自输出（小号灰字）
             if !r.moves.isEmpty {
                 let sub = UILabel()
-                sub.numberOfLines = 2
+                sub.numberOfLines = 3
                 sub.lineBreakMode = .byTruncatingTail
                 sub.font = .systemFont(ofSize: 10.5, weight: .medium)
                 sub.textColor = UIColor(white: 1, alpha: 0.55)
@@ -1227,7 +1348,9 @@ final class WebViewController: UIViewController {
             footer.isHidden = false
             footer.numberOfLines = 0
             var txt = "本关合计 " + Self.groupedNumber(dpsRecordsTotal) + " · 峰值 DPS " + Self.groupedNumber(dpsPeakDps)
+            if dpsCasts > 0 { txt += " · 出招 " + Self.groupedNumber(dpsCasts) + " 次" }
             if dpsRecordsCount > dpsRecords.count { txt += "\n共 \(dpsRecordsCount) 只，只列前 \(dpsRecords.count)" }
+            if dpsLoose > 0 { txt += "\n另有 " + Self.groupedNumber(dpsLoose) + " 伤害未归属招式（反击/连击）" }
             footer.text = txt
         }
     }
@@ -1462,6 +1585,8 @@ extension WebViewController: WKScriptMessageHandler {
         dpsRecordsTotal = (body["recTotal"] as? NSNumber)?.intValue ?? 0
         dpsRecordsCount = (body["recCount"] as? NSNumber)?.intValue ?? 0
         dpsPeakDps = (body["peak"] as? NSNumber)?.intValue ?? dpsPeakDps
+        dpsLoose = (body["loose"] as? NSNumber)?.intValue ?? 0
+        dpsCasts = (body["casts"] as? NSNumber)?.intValue ?? 0
         updateDpsBadge(active: active, dps: dps, total: total, moves: moves)
         if let panel = dpsDetailPanel, !panel.isHidden {
             rebuildDpsDetailRows()
