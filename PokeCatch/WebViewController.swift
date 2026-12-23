@@ -550,15 +550,21 @@ final class WebViewController: UIViewController {
     (function(){
       if (window.__pcDpsMeterInstalled) return;
       window.__pcDpsMeterInstalled = true;
-      var events = [];
+      var events = [];          // 最近 10 秒内的伤害飘字 {t,d}
       var total = 0;
       var lastActivity = 0;
       var lastPost = 0;
       var lastPostedKey = "";
       var lastBattleLogHtml = "";
-      var allyMoves = [];
+      var allyMoves = [];       // 我方最近用过的招式（胶囊第二行显示）
+      var levelRecords = {};    // 本关累计：key = 名字\u0001招式 -> {n,m,d}
+      var cur = null;           // 当前这次我方出招，等它对应的伤害飘字
+      var sawEnemyThisBattle = false;
+      var noEnemySince = 0;
+      var battleOver = false;
       var IDLE_RESET_MS = 20000;
       var WINDOW_MS = 10000;
+      var MAX_RECORDS = 10;
 
       function now(){ return Date.now(); }
 
@@ -593,6 +599,22 @@ final class WebViewController: UIViewController {
         } catch (err) { return true; }
       }
 
+      function resetLevel(){
+        levelRecords = {};
+        cur = null;
+        lastPostedKey = "";
+      }
+
+      // 上一招收尾：把它吃到的伤害累加进本关明细
+      function closeCur(){
+        if (cur && cur.d > 0) {
+          var key = cur.n + '\u0001' + cur.m;
+          if (!levelRecords[key]) levelRecords[key] = { n: cur.n, m: cur.m, d: 0 };
+          levelRecords[key].d += cur.d;
+        }
+        cur = null;
+      }
+
       function onDmg(node){
         if (!node || node.__pcDpsCounted) return;
         if (!node.classList || !node.classList.contains('dmg')) return;
@@ -601,16 +623,22 @@ final class WebViewController: UIViewController {
         if (!v) return;
         if (!isDealtToEnemy(node)) return;
         var t = now();
-        if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { events = []; total = 0; }
+        if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) {
+          events = []; total = 0; allyMoves = []; resetLevel();
+        }
         lastActivity = t;
         total += v;
         events.push({ t: t, d: v });
+        // 飘字算到当前这次出招头上
+        if (cur && (t - cur.t) <= 15000) cur.d += v;
         var cut = t - WINDOW_MS - 5000;
         while (events.length && events[0].t < cut) events.shift();
       }
 
-      // 战斗日志（#battle-log）里招式名的写法：「{我方宝可梦}使出了<b>招式名</b>！」「野生的X使出了<b>招式名</b>！」
-      // 只把非「野生/敌方」前缀的招式记成我方最近用过的招式
+      // 战斗日志（#battle-log）里的两种模板：
+      //   我方：「{我方宝可梦}使出了<b>招式</b>！」
+      //   敌方：「{野生/敌方}{宝可梦}使出了<b>招式</b>！」
+      // 另外「通过了第N层！」「你打败了X！」「挑战结束！」等是过关提示 -> 明细归零
       function onBattleLog(){
         try {
           var el = document.querySelector('#battle-log');
@@ -618,18 +646,63 @@ final class WebViewController: UIViewController {
           var html = el.innerHTML || '';
           if (html === lastBattleLogHtml) return;
           lastBattleLogHtml = html;
-          var mm = html.match(/(?:使出了|utilise)\s*<b>([^<]{1,40})<\/b>/);
-          if (!mm) return;
-          var moveName = mm[1].trim();
-          if (!moveName) return;
           var txt = el.textContent || '';
+          if (/(通过了第|franchi|挑战结束|Fin de la run|你打败了|Tu as battu|通关|battue)/i.test(txt)) {
+            closeCur();
+            resetLevel();
+            lastPostedKey = "";
+            return;
+          }
+          var mm = html.match(/^([^<]{1,24}?)(?:使出了| utilise )\s*<b>([^<]{1,40})<\/b>/);
+          if (!mm) return;
+          var attacker = mm[1].trim();
+          var moveName = mm[2].trim();
+          if (!moveName) return;
           if (/野生|敌方|敌人|sauvage|ennemi/i.test(txt)) return;
           var t = now();
-          if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { allyMoves = []; }
+          if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) {
+            events = []; total = 0; allyMoves = []; resetLevel();
+          }
+          // 上一关打完（敌人消失了一会儿）：新一关的第一招 -> 明细归零
+          if (battleOver) { resetLevel(); battleOver = false; sawEnemyThisBattle = false; }
+          closeCur();
+          cur = { n: attacker || '?', m: moveName, d: 0, t: t };
           allyMoves.push({ name: moveName, t: t });
           while (allyMoves.length && (t - allyMoves[0].t) > 12000) allyMoves.shift();
           if (allyMoves.length > 30) allyMoves = allyMoves.slice(-30);
         } catch (err) {}
+      }
+
+      function checkBattle(){
+        try {
+          var hasEnemy = !!document.querySelector('#enemy-slot .enemy:not(.fxclone)');
+          if (hasEnemy) {
+            sawEnemyThisBattle = true;
+            noEnemySince = 0;
+            battleOver = false;
+          } else if (sawEnemyThisBattle) {
+            if (!noEnemySince) noEnemySince = now();
+            else if ((now() - noEnemySince) > 1500) battleOver = true;
+          }
+        } catch (err) {}
+      }
+
+      function recordsList(){
+        var map = {};
+        var k;
+        for (k in levelRecords) if (Object.prototype.hasOwnProperty.call(levelRecords, k)) map[k] = levelRecords[k];
+        if (cur && cur.d > 0) {
+          var ck = cur.n + '\u0001' + cur.m;
+          var base = map[ck] ? map[ck].d : 0;
+          map[ck] = { n: cur.n, m: cur.m, d: base + cur.d };
+        }
+        var arr = [];
+        for (k in map) arr.push(map[k]);
+        arr.sort(function(a, b){ return b.d - a.d; });
+        arr = arr.slice(0, MAX_RECORDS);
+        var out = [];
+        for (var i = 0; i < arr.length; i++) out.push([arr[i].n, arr[i].m, arr[i].d]);
+        return out;
       }
 
       function snapshot(){
@@ -642,7 +715,7 @@ final class WebViewController: UIViewController {
         for (var k = allyMoves.length - 1; k >= 0 && moves.length < 3; k--) {
           if ((t - allyMoves[k].t) <= 12000 && moves.indexOf(allyMoves[k].name) < 0) moves.push(allyMoves[k].name);
         }
-        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active, moves: moves };
+        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active, moves: moves, records: recordsList() };
       }
 
       function post(force){
@@ -651,7 +724,7 @@ final class WebViewController: UIViewController {
           if (!force && (t - lastPost) < 450) return;
           lastPost = t;
           var s = snapshot();
-          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',');
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records);
           if (key === lastPostedKey && !force) return;
           lastPostedKey = key;
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
@@ -678,7 +751,7 @@ final class WebViewController: UIViewController {
         onBattleLog();
       });
       obs.observe(document.documentElement, { childList: true, subtree: true });
-      setInterval(function(){ post(false); }, 500);
+      setInterval(function(){ checkBattle(); post(false); }, 500);
     })();
     """#
 
@@ -687,6 +760,12 @@ final class WebViewController: UIViewController {
     private var dpsMoveLabel: UILabel?
     private var dpsBadgeLeading: NSLayoutConstraint?
     private var dpsBadgeTop: NSLayoutConstraint?
+    private var dpsDetailPanel: UIView?
+    private var dpsDetailStack: UIStackView?
+    private var dpsDetailTitle: UILabel?
+    private var dpsDetailLeading: NSLayoutConstraint?
+    private var dpsDetailTop: NSLayoutConstraint?
+    private var dpsRecords: [(name: String, move: String, dmg: Int)] = []
 
     private func setupDpsBadge() {
         let badge = UIView()
@@ -739,6 +818,11 @@ final class WebViewController: UIViewController {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(dpsBadgePanned(_:)))
         badge.addGestureRecognizer(pan)
 
+        // 轻点胶囊：展开 / 收起「本关伤害明细」面板
+        let tap = UITapGestureRecognizer(target: self, action: #selector(dpsBadgeTapped))
+        tap.require(toFail: pan)
+        badge.addGestureRecognizer(tap)
+
         dpsBadge = badge
         dpsBadgeLabel = label
         dpsMoveLabel = moveLabel
@@ -777,6 +861,149 @@ final class WebViewController: UIViewController {
         let clampedY = min(max(top.constant, minY), maxY)
         if clampedX != leading.constant { leading.constant = clampedX }
         if clampedY != top.constant { top.constant = clampedY }
+    }
+
+    // MARK: 伤害明细面板（点 DPS 胶囊展开）
+
+    @objc private func dpsBadgeTapped() {
+        if let panel = dpsDetailPanel, !panel.isHidden {
+            panel.isHidden = true
+            return
+        }
+        showDpsDetailPanel()
+    }
+
+    private func makeDpsDetailPanel() -> UIView {
+        let panel = UIView()
+        panel.backgroundColor = UIColor(white: 0.04, alpha: 0.94)
+        panel.layer.cornerRadius = 14
+        panel.layer.borderWidth = 1
+        panel.layer.borderColor = accentColor.withAlphaComponent(0.6).cgColor
+        panel.layer.shadowColor = UIColor.black.cgColor
+        panel.layer.shadowOpacity = 0.45
+        panel.layer.shadowRadius = 10
+        panel.layer.shadowOffset = CGSize(width: 0, height: 4)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = UILabel()
+        title.textColor = .white
+        title.font = .systemFont(ofSize: 12.5, weight: .bold)
+        title.text = "本关伤害明细（每过一关清零 · 前 10 条）"
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let hint = UILabel()
+        hint.textColor = UIColor(white: 1, alpha: 0.55)
+        hint.font = .systemFont(ofSize: 10.5, weight: .regular)
+        hint.text = "点 DPS 胶囊收起"
+        hint.translatesAutoresizingMaskIntoConstraints = false
+
+        let head = UIStackView(arrangedSubviews: [title, hint])
+        head.axis = .horizontal
+        head.alignment = .firstBaseline
+        head.spacing = 8
+        head.translatesAutoresizingMaskIntoConstraints = false
+        head.setContentHuggingPriority(.required, for: .vertical)
+
+        let rows = UIStackView()
+        rows.axis = .vertical
+        rows.alignment = .leading
+        rows.spacing = 3
+        rows.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [head, rows])
+        stack.axis = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(stack)
+        view.addSubview(panel)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
+            panel.widthAnchor.constraint(equalToConstant: 304),
+        ])
+
+        let leading = panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8)
+        let top = panel.topAnchor.constraint(equalTo: view.topAnchor, constant: 80)
+        NSLayoutConstraint.activate([leading, top])
+        panel.isHidden = true
+
+        dpsDetailPanel = panel
+        dpsDetailStack = rows
+        dpsDetailTitle = title
+        dpsDetailLeading = leading
+        dpsDetailTop = top
+        rebuildDpsDetailRows()
+        return panel
+    }
+
+    private func rebuildDpsDetailRows() {
+        guard let stack = dpsDetailStack else { return }
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if dpsRecords.isEmpty {
+            let l = UILabel()
+            l.textColor = UIColor(white: 1, alpha: 0.6)
+            l.font = .systemFont(ofSize: 12, weight: .regular)
+            l.text = "这一关还没有记录，进战斗打一下看看"
+            stack.addArrangedSubview(l)
+            return
+        }
+        for (i, r) in dpsRecords.enumerated() {
+            let l = UILabel()
+            l.numberOfLines = 1
+            l.adjustsFontSizeToFitWidth = true
+            l.minimumScaleFactor = 0.7
+            l.translatesAutoresizingMaskIntoConstraints = false
+            l.widthAnchor.constraint(lessThanOrEqualToConstant: 280).isActive = true
+            let text = NSMutableAttributedString()
+            text.append(NSAttributedString(string: "\(i + 1). ", attributes: [
+                .foregroundColor: UIColor(white: 1, alpha: 0.55),
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+            ]))
+            text.append(NSAttributedString(string: "\(r.name) · \(r.move)", attributes: [
+                .foregroundColor: UIColor.white,
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+            ]))
+            text.append(NSAttributedString(string: "  " + Self.groupedNumber(r.dmg), attributes: [
+                .foregroundColor: UIColor(red: 1, green: 0.82, blue: 0.32, alpha: 1),
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .bold),
+            ]))
+            l.attributedText = text
+            stack.addArrangedSubview(l)
+        }
+    }
+
+    private func showDpsDetailPanel() {
+        let panel = dpsDetailPanel ?? makeDpsDetailPanel()
+        rebuildDpsDetailRows()
+        panel.isHidden = false
+        view.bringSubviewToFront(panel)
+        if let badge = dpsBadge { view.bringSubviewToFront(badge) }
+        view.layoutIfNeeded()
+        positionDpsDetailPanel()
+    }
+
+    private func positionDpsDetailPanel() {
+        guard let panel = dpsDetailPanel, let leading = dpsDetailLeading, let top = dpsDetailTop else { return }
+        let badgeFrame = dpsBadge?.frame ?? CGRect(x: 8, y: view.safeAreaInsets.top + 8, width: 0, height: 0)
+        let panelWidth: CGFloat = 304
+        let estHeight = panel.systemLayoutSizeFitting(
+            CGSize(width: panelWidth, height: 0),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let bottomLimit = view.bounds.height - view.safeAreaInsets.bottom - 8
+        let topLimit = view.safeAreaInsets.top + 8
+        var y = badgeFrame.maxY + 8
+        if y + estHeight > bottomLimit { y = max(topLimit, badgeFrame.minY - 8 - estHeight) }
+        var x = badgeFrame.minX
+        x = min(max(8, x), max(8, view.bounds.width - panelWidth - 8))
+        leading.constant = x
+        top.constant = y
+        view.layoutIfNeeded()
     }
 
     private func updateDpsBadge(active: Bool, dps: Int, total: Int, moves: [String]) {
@@ -958,7 +1185,24 @@ extension WebViewController: WKScriptMessageHandler {
         let dps = (body["dps"] as? NSNumber)?.intValue ?? 0
         let total = (body["total"] as? NSNumber)?.intValue ?? 0
         let moves = (body["moves"] as? [String]) ?? []
+        var recs: [(name: String, move: String, dmg: Int)] = []
+        if let arr = body["records"] as? [[Any]] {
+            for row in arr {
+                guard row.count >= 3 else { continue }
+                let name = (row[0] as? String) ?? ""
+                let move = (row[1] as? String) ?? ""
+                let dmg = (row[2] as? NSNumber)?.intValue ?? 0
+                if name.isEmpty && move.isEmpty { continue }
+                recs.append((name: name, move: move, dmg: dmg))
+            }
+        }
+        dpsRecords = recs
         updateDpsBadge(active: active, dps: dps, total: total, moves: moves)
+        if let panel = dpsDetailPanel, !panel.isHidden {
+            rebuildDpsDetailRows()
+            view.layoutIfNeeded()
+            positionDpsDetailPanel()
+        }
     }
 }
 
