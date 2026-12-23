@@ -687,7 +687,7 @@ final class WebViewController: UIViewController {
         } catch (err) {}
       }
 
-      function recordsList(){
+      function recordsSummary(){
         var map = {};
         var k;
         for (k in levelRecords) if (Object.prototype.hasOwnProperty.call(levelRecords, k)) map[k] = levelRecords[k];
@@ -699,10 +699,12 @@ final class WebViewController: UIViewController {
         var arr = [];
         for (k in map) arr.push(map[k]);
         arr.sort(function(a, b){ return b.d - a.d; });
-        arr = arr.slice(0, MAX_RECORDS);
+        var allTotal = 0;
+        for (var j = 0; j < arr.length; j++) allTotal += arr[j].d;
+        var top = arr.slice(0, MAX_RECORDS);
         var out = [];
-        for (var i = 0; i < arr.length; i++) out.push([arr[i].n, arr[i].m, arr[i].d]);
-        return out;
+        for (var i = 0; i < top.length; i++) out.push([top[i].n, top[i].m, top[i].d]);
+        return { list: out, total: allTotal, count: arr.length };
       }
 
       function snapshot(){
@@ -715,7 +717,8 @@ final class WebViewController: UIViewController {
         for (var k = allyMoves.length - 1; k >= 0 && moves.length < 3; k--) {
           if ((t - allyMoves[k].t) <= 12000 && moves.indexOf(allyMoves[k].name) < 0) moves.push(allyMoves[k].name);
         }
-        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active, moves: moves, records: recordsList() };
+        var rec = recordsSummary();
+        return { dps: active ? Math.round(sum / (WINDOW_MS / 1000)) : 0, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count };
       }
 
       function post(force){
@@ -724,7 +727,7 @@ final class WebViewController: UIViewController {
           if (!force && (t - lastPost) < 450) return;
           lastPost = t;
           var s = snapshot();
-          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records);
+          var key = s.dps + '|' + s.total + '|' + (s.active ? 1 : 0) + '|' + s.moves.join(',') + '|' + JSON.stringify(s.records) + '|' + s.recTotal + '|' + s.recCount;
           if (key === lastPostedKey && !force) return;
           lastPostedKey = key;
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpsMeter) {
@@ -763,9 +766,13 @@ final class WebViewController: UIViewController {
     private var dpsDetailPanel: UIView?
     private var dpsDetailStack: UIStackView?
     private var dpsDetailTitle: UILabel?
+    private var dpsDetailFooter: UILabel?
     private var dpsDetailLeading: NSLayoutConstraint?
     private var dpsDetailTop: NSLayoutConstraint?
     private var dpsRecords: [(name: String, move: String, dmg: Int)] = []
+    private var dpsRecordsTotal: Int = 0
+    private var dpsRecordsCount: Int = 0
+    private let dpsDetailWidth: CGFloat = 292
 
     private func setupDpsBadge() {
         let badge = UIView()
@@ -875,55 +882,97 @@ final class WebViewController: UIViewController {
 
     private func makeDpsDetailPanel() -> UIView {
         let panel = UIView()
-        panel.backgroundColor = UIColor(white: 0.04, alpha: 0.94)
+        panel.backgroundColor = .clear
         panel.layer.cornerRadius = 14
+        panel.layer.cornerCurve = .continuous
         panel.layer.borderWidth = 1
-        panel.layer.borderColor = accentColor.withAlphaComponent(0.6).cgColor
+        panel.layer.borderColor = accentColor.withAlphaComponent(0.55).cgColor
         panel.layer.shadowColor = UIColor.black.cgColor
         panel.layer.shadowOpacity = 0.45
         panel.layer.shadowRadius = 10
         panel.layer.shadowOffset = CGSize(width: 0, height: 4)
         panel.translatesAutoresizingMaskIntoConstraints = false
 
+        // 毛玻璃底：比纯黑更轻，不挡战斗画面
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+        blur.layer.cornerRadius = 14
+        blur.layer.cornerCurve = .continuous
+        blur.clipsToBounds = true
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(blur)
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: panel.topAnchor),
+            blur.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+        ])
+
+        // 标题行：本关输出 TOP 10 + 关闭按钮
         let title = UILabel()
         title.textColor = .white
         title.font = .systemFont(ofSize: 12.5, weight: .bold)
-        title.text = "本关伤害明细（每过一关清零 · 前 10 条）"
+        title.text = "本关输出 TOP 10"
         title.translatesAutoresizingMaskIntoConstraints = false
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let hint = UILabel()
-        hint.textColor = UIColor(white: 1, alpha: 0.55)
-        hint.font = .systemFont(ofSize: 10.5, weight: .regular)
-        hint.text = "点 DPS 胶囊收起"
-        hint.translatesAutoresizingMaskIntoConstraints = false
+        let clearHint = UILabel()
+        clearHint.textColor = UIColor(white: 1, alpha: 0.5)
+        clearHint.font = .systemFont(ofSize: 10.5, weight: .regular)
+        clearHint.text = "过关清零"
+        clearHint.translatesAutoresizingMaskIntoConstraints = false
+        clearHint.setContentHuggingPriority(.required, for: .horizontal)
 
-        let head = UIStackView(arrangedSubviews: [title, hint])
+        let spacer = UIView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setTitle("✕", for: .normal)
+        closeBtn.setTitleColor(UIColor(white: 1, alpha: 0.7), for: .normal)
+        closeBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        closeBtn.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        closeBtn.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        closeBtn.addTarget(self, action: #selector(closeDpsDetailPanel), for: .touchUpInside)
+
+        let head = UIStackView(arrangedSubviews: [title, clearHint, spacer, closeBtn])
         head.axis = .horizontal
-        head.alignment = .firstBaseline
-        head.spacing = 8
+        head.alignment = .center
+        head.spacing = 6
         head.translatesAutoresizingMaskIntoConstraints = false
         head.setContentHuggingPriority(.required, for: .vertical)
 
+        let sep = UIView()
+        sep.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+
         let rows = UIStackView()
         rows.axis = .vertical
-        rows.alignment = .leading
-        rows.spacing = 3
+        rows.alignment = .fill
+        rows.spacing = 2
         rows.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView(arrangedSubviews: [head, rows])
+        let footer = UILabel()
+        footer.textColor = UIColor(white: 1, alpha: 0.62)
+        footer.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        footer.textAlignment = .right
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        footer.isHidden = true
+
+        let stack = UIStackView(arrangedSubviews: [head, sep, rows, footer])
         stack.axis = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
+        stack.alignment = .fill
+        stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(stack)
-        view.addSubview(panel)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10),
-            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
-            panel.widthAnchor.constraint(equalToConstant: 304),
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -10),
+            panel.widthAnchor.constraint(equalToConstant: dpsDetailWidth),
         ])
 
         let leading = panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8)
@@ -934,10 +983,15 @@ final class WebViewController: UIViewController {
         dpsDetailPanel = panel
         dpsDetailStack = rows
         dpsDetailTitle = title
+        dpsDetailFooter = footer
         dpsDetailLeading = leading
         dpsDetailTop = top
         rebuildDpsDetailRows()
         return panel
+    }
+
+    @objc private func closeDpsDetailPanel() {
+        dpsDetailPanel?.isHidden = true
     }
 
     private func rebuildDpsDetailRows() {
@@ -949,30 +1003,49 @@ final class WebViewController: UIViewController {
             l.font = .systemFont(ofSize: 12, weight: .regular)
             l.text = "这一关还没有记录，进战斗打一下看看"
             stack.addArrangedSubview(l)
+            dpsDetailFooter?.isHidden = true
             return
         }
+        let gold = UIColor(red: 1, green: 0.82, blue: 0.32, alpha: 1)
         for (i, r) in dpsRecords.enumerated() {
-            let l = UILabel()
-            l.numberOfLines = 1
-            l.adjustsFontSizeToFitWidth = true
-            l.minimumScaleFactor = 0.7
-            l.translatesAutoresizingMaskIntoConstraints = false
-            l.widthAnchor.constraint(lessThanOrEqualToConstant: 280).isActive = true
+            let left = UILabel()
+            left.numberOfLines = 1
+            left.lineBreakMode = .byTruncatingTail
+            left.translatesAutoresizingMaskIntoConstraints = false
+            left.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            left.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let text = NSMutableAttributedString()
             text.append(NSAttributedString(string: "\(i + 1). ", attributes: [
-                .foregroundColor: UIColor(white: 1, alpha: 0.55),
-                .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: UIColor(white: 1, alpha: 0.5),
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
             ]))
             text.append(NSAttributedString(string: "\(r.name) · \(r.move)", attributes: [
                 .foregroundColor: UIColor.white,
-                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+                .font: UIFont.systemFont(ofSize: 12, weight: .medium),
             ]))
-            text.append(NSAttributedString(string: "  " + Self.groupedNumber(r.dmg), attributes: [
-                .foregroundColor: UIColor(red: 1, green: 0.82, blue: 0.32, alpha: 1),
-                .font: UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .bold),
-            ]))
-            l.attributedText = text
-            stack.addArrangedSubview(l)
+            left.attributedText = text
+
+            let right = UILabel()
+            right.numberOfLines = 1
+            right.textAlignment = .right
+            right.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+            right.textColor = gold
+            right.text = Self.groupedNumber(r.dmg)
+            right.translatesAutoresizingMaskIntoConstraints = false
+            right.setContentCompressionResistancePriority(.required, for: .horizontal)
+            right.setContentHuggingPriority(.required, for: .horizontal)
+
+            let row = UIStackView(arrangedSubviews: [left, right])
+            row.axis = .horizontal
+            row.alignment = .firstBaseline
+            row.spacing = 8
+            stack.addArrangedSubview(row)
+        }
+        if let footer = dpsDetailFooter {
+            footer.isHidden = false
+            var txt = "本关合计 " + Self.groupedNumber(dpsRecordsTotal)
+            if dpsRecordsCount > dpsRecords.count { txt += "（共 \(dpsRecordsCount) 条，只列前 \(dpsRecords.count)）" }
+            footer.text = txt
         }
     }
 
@@ -989,7 +1062,7 @@ final class WebViewController: UIViewController {
     private func positionDpsDetailPanel() {
         guard let panel = dpsDetailPanel, let leading = dpsDetailLeading, let top = dpsDetailTop else { return }
         let badgeFrame = dpsBadge?.frame ?? CGRect(x: 8, y: view.safeAreaInsets.top + 8, width: 0, height: 0)
-        let panelWidth: CGFloat = 304
+        let panelWidth: CGFloat = dpsDetailWidth
         let estHeight = panel.systemLayoutSizeFitting(
             CGSize(width: panelWidth, height: 0),
             withHorizontalFittingPriority: .required,
@@ -1197,6 +1270,8 @@ extension WebViewController: WKScriptMessageHandler {
             }
         }
         dpsRecords = recs
+        dpsRecordsTotal = (body["recTotal"] as? NSNumber)?.intValue ?? 0
+        dpsRecordsCount = (body["recCount"] as? NSNumber)?.intValue ?? 0
         updateDpsBadge(active: active, dps: dps, total: total, moves: moves)
         if let panel = dpsDetailPanel, !panel.isHidden {
             rebuildDpsDetailRows()
