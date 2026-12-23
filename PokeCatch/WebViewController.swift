@@ -699,23 +699,36 @@ final class WebViewController: UIViewController {
         } catch (err) {}
       }
 
+      // 按「宠物名字」合并：同一只宝可梦的所有招式输出加在一起，招式明细附在后面
       function recordsSummary(){
-        var map = {};
-        var k;
-        for (k in levelRecords) if (Object.prototype.hasOwnProperty.call(levelRecords, k)) map[k] = levelRecords[k];
-        if (cur && cur.d > 0) {
-          var ck = cur.n + '\u0001' + cur.m;
-          var base = map[ck] ? map[ck].d : 0;
-          map[ck] = { n: cur.n, m: cur.m, d: base + cur.d };
+        var byName = {};
+        function addTo(n, m, d){
+          if (!d) return;
+          if (!byName[n]) byName[n] = { n: n, d: 0, mv: {} };
+          byName[n].d += d;
+          byName[n].mv[m] = (byName[n].mv[m] || 0) + d;
         }
+        var k;
+        for (k in levelRecords) {
+          if (!Object.prototype.hasOwnProperty.call(levelRecords, k)) continue;
+          var r = levelRecords[k];
+          addTo(r.n, r.m, r.d);
+        }
+        if (cur && cur.d > 0) addTo(cur.n, cur.m, cur.d);
         var arr = [];
-        for (k in map) arr.push(map[k]);
+        for (k in byName) if (Object.prototype.hasOwnProperty.call(byName, k)) arr.push(byName[k]);
         arr.sort(function(a, b){ return b.d - a.d; });
         var allTotal = 0;
         for (var j = 0; j < arr.length; j++) allTotal += arr[j].d;
         var top = arr.slice(0, MAX_RECORDS);
         var out = [];
-        for (var i = 0; i < top.length; i++) out.push([top[i].n, top[i].m, top[i].d]);
+        for (var i = 0; i < top.length; i++) {
+          var item = top[i];
+          var mvs = [];
+          for (var mk in item.mv) if (Object.prototype.hasOwnProperty.call(item.mv, mk)) mvs.push([mk, item.mv[mk]]);
+          mvs.sort(function(x, y){ return y[1] - x[1]; });
+          out.push([item.n, item.d, mvs]);
+        }
         return { list: out, total: allTotal, count: arr.length };
       }
 
@@ -786,7 +799,7 @@ final class WebViewController: UIViewController {
     private var dpsDetailFooter: UILabel?
     private var dpsDetailLeading: NSLayoutConstraint?
     private var dpsDetailTop: NSLayoutConstraint?
-    private var dpsRecords: [(name: String, move: String, dmg: Int)] = []
+    private var dpsRecords: [(name: String, dmg: Int, moves: [(move: String, dmg: Int)])] = []
     private var dpsRecordsTotal: Int = 0
     private var dpsRecordsCount: Int = 0
     private var dpsPeakDps: Int = 0
@@ -929,7 +942,7 @@ final class WebViewController: UIViewController {
         let title = UILabel()
         title.textColor = .white
         title.font = .systemFont(ofSize: 12.5, weight: .bold)
-        title.text = "本关输出 TOP 10"
+        title.text = "本关输出 TOP 10（按宝可梦）"
         title.translatesAutoresizingMaskIntoConstraints = false
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -968,7 +981,7 @@ final class WebViewController: UIViewController {
         let rows = UIStackView()
         rows.axis = .vertical
         rows.alignment = .fill
-        rows.spacing = 2
+        rows.spacing = 5
         rows.translatesAutoresizingMaskIntoConstraints = false
 
         let footer = UILabel()
@@ -1026,27 +1039,35 @@ final class WebViewController: UIViewController {
         }
         let gold = UIColor(red: 1, green: 0.82, blue: 0.32, alpha: 1)
         for (i, r) in dpsRecords.enumerated() {
+            let box = UIStackView()
+            box.axis = .vertical
+            box.alignment = .fill
+            box.spacing = 1
+
+            // 第一行：序号 + 宝可梦名字 …… 总输出 + 占比
             let left = UILabel()
             left.numberOfLines = 1
             left.lineBreakMode = .byTruncatingTail
             left.translatesAutoresizingMaskIntoConstraints = false
             left.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             left.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            let text = NSMutableAttributedString()
-            text.append(NSAttributedString(string: "\(i + 1). ", attributes: [
+            let nameText = NSMutableAttributedString()
+            nameText.append(NSAttributedString(string: "\(i + 1). ", attributes: [
                 .foregroundColor: UIColor(white: 1, alpha: 0.5),
                 .font: UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
             ]))
-            text.append(NSAttributedString(string: "\(r.name) · \(r.move)", attributes: [
+            nameText.append(NSAttributedString(string: r.name, attributes: [
                 .foregroundColor: UIColor.white,
-                .font: UIFont.systemFont(ofSize: 12, weight: .medium),
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
             ]))
-            left.attributedText = text
+            left.attributedText = nameText
 
             let right = UILabel()
             right.numberOfLines = 1
             right.textAlignment = .right
             right.translatesAutoresizingMaskIntoConstraints = false
+            right.setContentCompressionResistancePriority(.required, for: .horizontal)
+            right.setContentHuggingPriority(.required, for: .horizontal)
             let share = dpsRecordsTotal > 0 ? Int((Double(r.dmg) / Double(dpsRecordsTotal) * 100).rounded()) : 0
             let rightText = NSMutableAttributedString()
             rightText.append(NSAttributedString(string: Self.groupedNumber(r.dmg), attributes: [
@@ -1058,20 +1079,30 @@ final class WebViewController: UIViewController {
                 .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium),
             ]))
             right.attributedText = rightText
-            right.setContentCompressionResistancePriority(.required, for: .horizontal)
-            right.setContentHuggingPriority(.required, for: .horizontal)
 
-            let row = UIStackView(arrangedSubviews: [left, right])
-            row.axis = .horizontal
-            row.alignment = .firstBaseline
-            row.spacing = 8
-            stack.addArrangedSubview(row)
+            let topRow = UIStackView(arrangedSubviews: [left, right])
+            topRow.axis = .horizontal
+            topRow.alignment = .firstBaseline
+            topRow.spacing = 8
+            box.addArrangedSubview(topRow)
+
+            // 第二行：这只宝可梦用过的招式及各自输出（小号灰字）
+            if !r.moves.isEmpty {
+                let sub = UILabel()
+                sub.numberOfLines = 2
+                sub.lineBreakMode = .byTruncatingTail
+                sub.font = .systemFont(ofSize: 10.5, weight: .medium)
+                sub.textColor = UIColor(white: 1, alpha: 0.55)
+                sub.text = r.moves.map { "\($0.move) \(Self.groupedNumber($0.dmg))" }.joined(separator: " · ")
+                box.addArrangedSubview(sub)
+            }
+            stack.addArrangedSubview(box)
         }
         if let footer = dpsDetailFooter {
             footer.isHidden = false
             footer.numberOfLines = 0
             var txt = "本关合计 " + Self.groupedNumber(dpsRecordsTotal) + " · 峰值 DPS " + Self.groupedNumber(dpsPeakDps)
-            if dpsRecordsCount > dpsRecords.count { txt += "\n共 \(dpsRecordsCount) 条，只列前 \(dpsRecords.count)" }
+            if dpsRecordsCount > dpsRecords.count { txt += "\n共 \(dpsRecordsCount) 只，只列前 \(dpsRecords.count)" }
             footer.text = txt
         }
     }
@@ -1285,15 +1316,21 @@ extension WebViewController: WKScriptMessageHandler {
         let dps = (body["dps"] as? NSNumber)?.intValue ?? 0
         let total = (body["total"] as? NSNumber)?.intValue ?? 0
         let moves = (body["moves"] as? [String]) ?? []
-        var recs: [(name: String, move: String, dmg: Int)] = []
+        var recs: [(name: String, dmg: Int, moves: [(move: String, dmg: Int)])] = []
         if let arr = body["records"] as? [[Any]] {
             for row in arr {
-                guard row.count >= 3 else { continue }
+                guard row.count >= 2 else { continue }
                 let name = (row[0] as? String) ?? ""
-                let move = (row[1] as? String) ?? ""
-                let dmg = (row[2] as? NSNumber)?.intValue ?? 0
-                if name.isEmpty && move.isEmpty { continue }
-                recs.append((name: name, move: move, dmg: dmg))
+                let dmg = (row[1] as? NSNumber)?.intValue ?? 0
+                var mvs: [(move: String, dmg: Int)] = []
+                if row.count >= 3, let ma = row[2] as? [[Any]] {
+                    for m in ma {
+                        guard m.count >= 2 else { continue }
+                        mvs.append((move: (m[0] as? String) ?? "", dmg: (m[1] as? NSNumber)?.intValue ?? 0))
+                    }
+                }
+                if name.isEmpty { continue }
+                recs.append((name: name, dmg: dmg, moves: mvs))
             }
         }
         dpsRecords = recs
