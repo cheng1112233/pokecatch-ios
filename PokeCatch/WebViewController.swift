@@ -997,6 +997,7 @@ final class WebViewController: UIViewController {
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(stack)
+        view.addSubview(panel)
 
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
