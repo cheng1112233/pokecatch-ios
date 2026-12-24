@@ -101,6 +101,34 @@ final class WebViewController: UIViewController {
         super.viewDidAppear(animated)
         UIApplication.shared.isIdleTimerDisabled = true
         becomeFirstResponder()
+        startAutoSnapshotTimer()
+    }
+
+    /// 每 3 分钟自动存一份存档快照，掉线重连 / 网页重载把它顶回旧进度时还能捞回来
+    private func startAutoSnapshotTimer() {
+        guard autoSnapshotTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            guard self.errorView == nil, self.webView.url != nil else { return }
+            self.takeSnapshot(auto: true)
+        }
+        autoSnapshotTimer = timer
+    }
+
+    deinit {
+        autoSnapshotTimer?.invalidate()
+    }
+
+    /// 重载页面前先悄悄存一份，避免刷新把云同步/存档状态冲掉
+    private func backupThenReload() {
+        takeSnapshot(auto: true) { [weak self] in
+            guard let self = self else { return }
+            if self.webView.url == nil {
+                self.loadHome()
+            } else {
+                self.webView.reload()
+            }
+        }
     }
 
     // MARK: - 创建 WebView
@@ -277,7 +305,9 @@ final class WebViewController: UIViewController {
     }
 
     @objc private func retryTapped() {
-        loadHome()
+        takeSnapshot(auto: true) { [weak self] in
+            self?.loadHome()
+        }
     }
 
     // MARK: - 摇一摇快捷菜单（刷新 / 存档快照）
@@ -322,13 +352,8 @@ final class WebViewController: UIViewController {
             self.showToast(self.isImmersiveMode ? "已开启沉浸模式：已隐藏状态栏" : "已关闭沉浸模式：已显示状态栏")
         })
 
-        sheet.addAction(UIAlertAction(title: "刷新页面", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            if self.webView.url == nil {
-                self.loadHome()
-            } else {
-                self.webView.reload()
-            }
+        sheet.addAction(UIAlertAction(title: "刷新页面（会先自动备份存档）", style: .default) { [weak self] _ in
+            self?.backupThenReload()
         })
 
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -352,6 +377,8 @@ final class WebViewController: UIViewController {
 
     /// 最多保留多少条快照（超出自动删最旧的）
     private static let snapshotLimit = 10
+
+    private var autoSnapshotTimer: Timer?
 
     private static let snapshotDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -413,25 +440,55 @@ final class WebViewController: UIViewController {
         }
     }
 
-    private func takeSnapshot() {
+    private func takeSnapshot(auto: Bool = false, completion: (() -> Void)? = nil) {
         captureLocalStorage { [weak self] entries in
-            guard let self = self else { return }
+            guard let self = self else { completion?(); return }
             guard let entries = entries else {
-                self.showToast("读取存档失败：页面还没加载好，稍后再试")
+                if !auto { self.showToast("读取存档失败：页面还没加载好，稍后再试") }
+                completion?()
                 return
             }
             guard !entries.isEmpty else {
-                self.showToast("当前没有可保存的存档（进游戏玩一会儿再试）")
+                if !auto { self.showToast("当前没有可保存的存档（进游戏玩一会儿再试）") }
+                completion?()
                 return
             }
             var snapshots = self.loadSnapshots()
+            // 和最近一份完全一样就不重复占位
+            if let latest = snapshots.first, latest.entries == entries {
+                if !auto {
+                    let time = Self.snapshotDateFormatter.string(from: latest.date)
+                    self.showToast("当前进度和 \(time) 的快照一致，没有新增")
+                }
+                completion?()
+                return
+            }
             snapshots.insert(Snapshot(id: UUID(), date: Date(), entries: entries), at: 0)
             if snapshots.count > Self.snapshotLimit {
                 snapshots = Array(snapshots.prefix(Self.snapshotLimit))
             }
             self.saveSnapshots(snapshots)
-            let time = Self.snapshotDateFormatter.string(from: Date())
-            self.showToast("已保存存档快照（\(time)），共 \(snapshots.count) 个，最多保留 \(Self.snapshotLimit) 个")
+            if !auto {
+                let time = Self.snapshotDateFormatter.string(from: Date())
+                self.showToast("已保存存档快照（\(time)），共 \(snapshots.count) 个，最多保留 \(Self.snapshotLimit) 个")
+            }
+            self.updateChapterWatch(notifyRegression: false)
+            completion?()
+        }
+    }
+
+    /// 记住到过的最高章节；如果页面上显示的章节比记下来的更早，说明进度被顶回去了（常见于掉线重连）
+    private func updateChapterWatch(notifyRegression: Bool) {
+        let js = "(function(){try{var t=document.body.innerText||'';var m=t.match(/第\\s*(\\d+)\\s*章/);return m?parseInt(m[1],10):0;}catch(e){return 0;}})()"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self, let cur = result as? NSNumber, cur.intValue > 0 else { return }
+            let key = "pcLastSeenChapter"
+            let last = UserDefaults.standard.integer(forKey: key)
+            if cur.intValue > last {
+                UserDefaults.standard.set(cur.intValue, forKey: key)
+            } else if cur.intValue < last && notifyRegression {
+                self.showToast("进度好像回到第 \(cur.intValue) 章了（之前到第 \(last) 章）。摇一摇 → 恢复存档快照 可以找回")
+            }
         }
     }
 
@@ -1619,6 +1676,10 @@ extension WebViewController: WKNavigationDelegate {
         removeErrorView()
         spinner.stopAnimating()
         progressBar.alpha = 0
+        // 页面加载完等一下（游戏自己还要初始化存档），再比对章节有没有回退
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.updateChapterWatch(notifyRegression: true)
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -1630,8 +1691,10 @@ extension WebViewController: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        // 系统回收了网页进程（内存不足等），直接重新加载
-        webView.reload()
+        // 系统回收了网页进程（内存不足等）：先把内存里的存档抓下来，再重新加载
+        takeSnapshot(auto: true) { [weak self] in
+            self?.webView.reload()
+        }
     }
 }
 
