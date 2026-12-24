@@ -338,6 +338,10 @@ final class WebViewController: UIViewController {
         restore.isEnabled = !snapshots.isEmpty
         sheet.addAction(restore)
 
+        sheet.addAction(UIAlertAction(title: "从游戏损坏备份恢复", style: .default) { [weak self] _ in
+            self?.restoreUnreadableBackup()
+        })
+
         sheet.addAction(UIAlertAction(title: "导入存档（从文件）…", style: .default) { [weak self] _ in
             self?.importSaveFromFile()
         })
@@ -488,6 +492,30 @@ final class WebViewController: UIViewController {
                 UserDefaults.standard.set(cur.intValue, forKey: key)
             } else if cur.intValue < last && notifyRegression {
                 self.showToast("进度好像回到第 \(cur.intValue) 章了（之前到第 \(last) 章）。摇一摇 → 恢复存档快照 可以找回")
+            }
+        }
+    }
+
+    /// 游戏读档失败时会把原档改名成 gachamon-save-v1.unreadable 并从第 1 章重新开始，这里把它捞回来
+    private func checkUnreadableSave() {
+        let js = "localStorage.getItem('gachamon-save-v1.unreadable')?'1':'0'"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self, (result as? String) == "1" else { return }
+            self.showToast("上次存档读取失败，游戏留了损坏备份。摇一摇 → 从游戏损坏备份恢复")
+        }
+    }
+
+    private func restoreUnreadableBackup() {
+        takeSnapshot(auto: true) { [weak self] in
+            guard let self = self else { return }
+            let js = "(function(){try{var u=localStorage.getItem('gachamon-save-v1.unreadable');if(!u)return 'none';localStorage.setItem('gachamon-save-v1',u);localStorage.removeItem('gachamon-save-v1.unreadable');return 'ok';}catch(e){return 'err';}})()"
+            self.webView.evaluateJavaScript(js) { result, _ in
+                if (result as? String) == "ok" {
+                    self.showToast("已用损坏备份覆盖存档，正在重新加载…")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.webView.reload() }
+                } else {
+                    self.showToast("没有找到损坏备份（可能已经清掉了）")
+                }
             }
         }
     }
@@ -1679,6 +1707,7 @@ extension WebViewController: WKNavigationDelegate {
         // 页面加载完等一下（游戏自己还要初始化存档），再比对章节有没有回退
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             self?.updateChapterWatch(notifyRegression: true)
+            self?.checkUnreadableSave()
         }
     }
 
