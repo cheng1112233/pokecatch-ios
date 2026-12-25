@@ -546,7 +546,10 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     if(!el) return;
     var bt = bossTypes();
     var sm = sortMode();
-    var html = '<div data-h="1" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;margin-bottom:4px"><span>克制助手</span><span style="opacity:.55;font-weight:400">' + (open ? '收起' : '展开') + '</span></div>';
+    var html = '<div data-h="1" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;margin:-2px 0 4px;min-height:26px">'
+      + '<span style="padding:2px 0">克制助手</span>'
+      + '<span data-tg="1" style="cursor:pointer;display:flex;align-items:center;justify-content:center;min-width:52px;height:24px;padding:0 9px;margin-right:-4px;border-radius:6px;background:#2b3550;font-size:11px;font-weight:600">'
+      + (open ? '收起' : '展开') + '</span></div>';
     html += '<div style="display:flex;gap:4px;margin-bottom:5px">'
       + '<span data-s="type" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'type' ? '#4a7dff' : '#26304a') + '">按克制</span>'
       + '<span data-s="dps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'dps' ? '#4a7dff' : '#26304a') + '">按输出</span></div>';
@@ -607,6 +610,10 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }
     function dragMove(ev){
       if (!dragOn) return;
+      if (!passed){
+        if (Math.abs(ev.clientX - downX) < 6 && Math.abs(ev.clientY - downY) < 6) return;
+        passed = true;
+      }
       ev.preventDefault();
       dragX = Math.max(0, Math.min(ev.clientX - dragOx, innerWidth - 60));
       dragY = Math.max(0, Math.min(ev.clientY - dragOy, innerHeight - 40));
@@ -619,18 +626,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       el.style.left = dragX + 'px';
       el.style.top = dragY + 'px';
       savePos(dragX, dragY);
-      dragMoved = true;
+      if (passed) dragMoved = true;
       el.removeEventListener('pointermove', dragMove, true);
       el.removeEventListener('pointerup', dragEnd, true);
       el.removeEventListener('pointercancel', dragEnd, true);
       try { if (ev && ev.pointerId != null && el.releasePointerCapture) el.releasePointerCapture(ev.pointerId); } catch(err){}
     }
+    var downX = 0, downY = 0, passed = false;
     el.addEventListener('pointerdown', function(e){
       e.stopPropagation();
+      if (e.target.closest('[data-tg]')) return;   // 收起/展开 按钮：不拖，交给 click
       var head = e.target.closest('[data-h]');
       if (!head) return;
       e.preventDefault();
       var r = el.getBoundingClientRect();
+      downX = e.clientX; downY = e.clientY; passed = false;
       dragOx = e.clientX - r.left;
       dragOy = e.clientY - r.top;
       dragX = r.left;
@@ -644,11 +654,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       el.addEventListener('pointerup', dragEnd, true);
       el.addEventListener('pointercancel', dragEnd, true);
     }, true);
+    var tgTime = 0;
+    // 收起/展开：抬手就响应（不等 click），避免 WKWebView 里点击被吞
+    el.addEventListener('pointerup', function(e){
+      var tg = e.target.closest('[data-tg]');
+      if(!tg) return;
+      e.stopPropagation();
+      tgTime = Date.now();
+      open = !open; lastHtml = ''; render();
+    }, true);
     el.addEventListener('click', function(e){
       e.stopPropagation();
       if (dragMoved) { dragMoved = false; return; }
+      if (e.target.closest('[data-tg]')) { if (Date.now() - tgTime < 800) return; open = !open; lastHtml = ''; render(); return; }
       var head = e.target.closest('[data-h]');
-      if(head){ open = !open; lastHtml = ''; render(); return; }
+      if(head && !e.target.closest('[data-tg]')){ /* 标题栏其他区域只拖动，不折叠 */ return; }
       var sbtn = e.target.closest('[data-s]');
       if(sbtn){ setSortMode(sbtn.getAttribute('data-s')); lastHtml = ''; render(); return; }
       var chip = e.target.closest('[data-t]');
