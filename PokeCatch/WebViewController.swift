@@ -502,15 +502,35 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return (s.mons || []).filter(function(m){ return m && m.id && PCDEX[m.id]; });
     }catch(e){ return []; }
   }
+  function outputMap(){
+    try{
+      var o = window.__pcOutput;
+      if(!o) return {};
+      var cur = o.cur || {}, last = o.last || {};
+      var m = {}, k;
+      for(k in last) if(last[k]) m[k] = last[k];
+      for(k in cur) if(cur[k]) m[k] = cur[k];
+      return m;
+    }catch(e){ return {}; }
+  }
+  function sortMode(){
+    try{ return localStorage.getItem('pcAssistSort') === 'dps' ? 'dps' : 'type'; }catch(e){ return 'type'; }
+  }
+  function setSortMode(v){ try{ localStorage.setItem('pcAssistSort', v); }catch(e){} }
   function rank(){
     var bt = bossTypes();
-    if(!bt.length) return [];
+    var dmg = outputMap();
     var out = myMons().map(function(m){
-      var types = PCDEX[m.id][1], best = -1;
-      for(var i = 0; i < types.length; i++){ var v = eff(types[i], bt); if(v > best) best = v; }
-      return {name: PCDEX[m.id][0], types: types, level: m.level || 1, mult: best};
+      var types = PCDEX[m.id][1], best = bt.length ? -1 : 0;
+      for(var i = 0; i < types.length && bt.length; i++){ var v = eff(types[i], bt); if(v > best) best = v; }
+      var nm = PCDEX[m.id][0];
+      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0};
     });
-    out.sort(function(a, b){ return (b.mult - a.mult) || (b.level - a.level); });
+    if(sortMode() === 'dps'){
+      out.sort(function(a, b){ return (b.dmg - a.dmg) || (b.mult - a.mult) || (b.level - a.level); });
+    } else {
+      out.sort(function(a, b){ return (b.mult - a.mult) || (b.level - a.level); });
+    }
     return out;
   }
   function search(name){
@@ -525,7 +545,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function render(){
     if(!el) return;
     var bt = bossTypes();
+    var sm = sortMode();
     var html = '<div data-h="1" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;margin-bottom:4px"><span>克制助手</span><span style="opacity:.55;font-weight:400">' + (open ? '收起' : '展开') + '</span></div>';
+    html += '<div style="display:flex;gap:4px;margin-bottom:5px">'
+      + '<span data-s="type" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'type' ? '#4a7dff' : '#26304a') + '">按克制</span>'
+      + '<span data-s="dps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'dps' ? '#4a7dff' : '#26304a') + '">按输出</span></div>';
     if(open){
       html += '<div style="opacity:.6;margin-bottom:3px">① 选 Boss 属性</div><div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px">';
       for(var i = 0; i < ORDER.length; i++){
@@ -534,7 +558,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       html += '</div>';
       var r = rank();
-      if(!bt.length){ html += '<div style="opacity:.6">选好属性后我按克制排序</div>'; }
+      if(!bt.length){ html += '<div style="opacity:.6">再选 Boss 属性，就能按克制排；现在先列出等级靠前的</div>'; }
       else if(!r.length){ html += '<div style="opacity:.6">没读到队伍数据</div>'; }
       else{
         html += '<div style="opacity:.6;margin-bottom:2px">② 点名字 → 自动搜索</div>';
@@ -546,7 +570,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">'
             + (j === 0 ? '<span style="color:#ffd54a">最快</span> ' : '') + m.name
             + ' <span style="opacity:.5">Lv' + m.level + '</span></span>'
-            + '<span style="color:' + col + '">×' + m.mult + '</span></div>';
+            + '<span style="opacity:.5;min-width:36px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
+            + '<span style="color:' + col + ';min-width:26px;text-align:right">×' + m.mult + '</span></div>';
         }
       }
     }
@@ -598,6 +623,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if (dragMoved) { dragMoved = false; return; }
       var head = e.target.closest('[data-h]');
       if(head){ open = !open; lastHtml = ''; render(); return; }
+      var sbtn = e.target.closest('[data-s]');
+      if(sbtn){ setSortMode(sbtn.getAttribute('data-s')); lastHtml = ''; render(); return; }
       var chip = e.target.closest('[data-t]');
       if(chip){
         var t = chip.getAttribute('data-t'), bt = bossTypes(), k = bt.indexOf(t);
@@ -1166,6 +1193,20 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         try { localStorage.setItem('pcDpsHistory', JSON.stringify(history.slice(0, HISTORY_MAX))); } catch (err) {}
       }
 
+      // 把「本场 / 上一场」每只宝可梦的输出暴露给克制助手面板，让它在排序时也能一起看
+      var lastRunOutput = {};
+      function lastRunFrom(list){
+        var m = {}, i;
+        for (i = 0; i < list.length; i++) m[list[i][0]] = list[i][1];
+        return m;
+      }
+      function publishOutput(last){
+        try {
+          if (last && Object.keys(last).length) lastRunOutput = last;
+          var cur = lastRunFrom(monTotals());
+          window.__pcOutput = { cur: cur, last: lastRunOutput };
+        } catch (err) {}
+      }
       // 本场每只宝可梦的输出合计（同一只的多个招式合并），用于打完给个排名
       function monTotals(){
         var map = {}, out = [], k, n;
@@ -1236,6 +1277,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if (history.length > HISTORY_MAX) history = history.slice(0, HISTORY_MAX);
           runArchived = true;
           saveHistory();
+          publishOutput(lastRunFrom(monTotals()));
           showRunSummary();
         } catch (err) {}
       }
@@ -1493,6 +1535,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           var it = history[h];
           hist.push([it.t, it.total, it.peak, it.casts, it.n, it.d]);
         }
+        publishOutput(null);
         return { dps: dpsNow, total: active ? total : 0, active: active, moves: moves, records: rec.list, recTotal: rec.total, recCount: rec.count, peak: peakDps, loose: loose, casts: castCount, history: hist };
       }
 
