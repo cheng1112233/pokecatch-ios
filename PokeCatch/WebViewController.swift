@@ -102,6 +102,7 @@ final class WebViewController: UIViewController {
         UIApplication.shared.isIdleTimerDisabled = true
         becomeFirstResponder()
         startAutoSnapshotTimer()
+        startGuardWatch()
     }
 
     /// 每 3 分钟自动存一份存档快照，掉线重连 / 网页重载把它顶回旧进度时还能捞回来
@@ -117,6 +118,7 @@ final class WebViewController: UIViewController {
 
     deinit {
         autoSnapshotTimer?.invalidate()
+        guardTimer?.invalidate()
     }
 
     /// 重载页面前先悄悄存一份，避免刷新把云同步/存档状态冲掉
@@ -387,38 +389,42 @@ final class WebViewController: UIViewController {
     (function(){
       if (window.__pcSaveGuard) return;
       window.__pcSaveGuard = 1;
-      var KEY = 'gachamon-save-v1', BAK = 'pcShellBak', MAX = 6;
-      function ch(v){
+      var KEY = 'gachamon-save-v1', BAK = 'pcShellBak', MAX = 8;
+      function parse(v){
         try{
           var o = JSON.parse(v);
           var a = o && o.adv;
-          if(!a) return -1;
-          var c = (typeof a.unlocked === 'number' ? a.unlocked : a.chapter);
-          return typeof c === 'number' ? c : -1;
-        }catch(e){ return -1; }
+          if(!a) return null;
+          var c = typeof a.chapter === 'number' ? a.chapter : -1;
+          var u = typeof a.unlocked === 'number' ? a.unlocked : c;
+          if(c < 0) return null;
+          return {c: c, u: u};
+        }catch(e){ return null; }
       }
       var P = Storage.prototype;
       var origSet = P.setItem, origGet = P.getItem, origRemove = P.removeItem;
+      function list(){
+        try{ var l = JSON.parse(origGet.call(localStorage, BAK) || '[]'); return l && l.length ? l : []; }catch(e){ return []; }
+      }
       function keep(v, why){
         try{
           if(typeof v !== 'string' || v.length < 200) return;
-          var c = ch(v);
-          if(c < 0) return;
-          var list = [];
-          try{ list = JSON.parse(localStorage.getItem(BAK) || '[]') || []; }catch(e){ list = []; }
-          list = list.filter(function(it){ return it && it.v !== v; });
-          list.unshift({t: Date.now(), c: c, why: why || '', v: v});
-          list.sort(function(a, b){ return (b.c - a.c) || (b.t - a.t); });
-          if(list.length > MAX) list = list.slice(0, MAX);
-          origSet.call(localStorage, BAK, JSON.stringify(list));
+          var p = parse(v);
+          if(!p) return;
+          var l = list().filter(function(it){ return it && it.v !== v; });
+          if(l.length && l[0].c === p.c && l[0].u === p.u && Date.now() - (l[0].t || 0) < 120000) return;
+          l.unshift({t: Date.now(), c: p.c, u: p.u, why: why || '', v: v});
+          l.sort(function(a, b){ return ((b.u - a.u) || (b.c - a.c) || (b.t - a.t)); });
+          if(l.length > MAX) l = l.slice(0, MAX);
+          origSet.call(localStorage, BAK, JSON.stringify(l));
         }catch(e){}
       }
       P.setItem = function(k, v){
         try{
           if(k === KEY && typeof v === 'string'){
             var old = origGet.call(this, k);
-            var co = ch(old), cn = ch(v);
-            if(old && old !== v && co >= 0 && cn >= 0 && co > cn) keep(old, 'overwrite');
+            var po = parse(old), pn = parse(v);
+            if(old && old !== v && po && pn && (po.u > pn.u || po.c > pn.c)) keep(old, 'overwrite');
           }
         }catch(e){}
         return origSet.call(this, k, v);
@@ -439,20 +445,19 @@ final class WebViewController: UIViewController {
         }catch(e){}
       }
       function best(){
-        try{
-          var list = JSON.parse(localStorage.getItem(BAK) || '[]') || [];
-          for(var i = 0; i < list.length; i++){
-            var it = list[i];
-            if(it && typeof it.v === 'string' && it.c >= 0) return it;
-          }
-        }catch(e){}
+        var l = list();
+        for(var i = 0; i < l.length; i++){ if(l[i] && typeof l[i].v === 'string') return l[i]; }
         return null;
       }
       window.__pcSaveGuardInfo = function(){
         try{
-          var cur = ch(origGet.call(localStorage, KEY));
+          var p = parse(origGet.call(localStorage, KEY));
           var b = best();
-          return JSON.stringify({cur: cur, best: b ? {c: b.c, t: b.t} : null});
+          return JSON.stringify({
+            cur: p ? {c: p.c, u: p.u} : null,
+            best: b ? {c: b.c, u: b.u, t: b.t, why: b.why || ''} : null,
+            n: list().length
+          });
         }catch(e){ return ''; }
       };
       window.__pcSaveGuardRestore = function(){
@@ -474,34 +479,55 @@ final class WebViewController: UIViewController {
     // MARK: - 存档回退提示
 
     private var hasShownGuardAlert = false
+    private var guardTimer: Timer?
+    private var lastSeenChapter = -1
 
-    /// 比对当前章节与壳内备份：备份更靠后就弹窗问要不要恢复
-    private func checkSaveRegression() {
-        guard !hasShownGuardAlert else { return }
+    private func startGuardWatch() {
+        guard guardTimer == nil else { return }
+        guardTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.pollGuard(autoRecoverCheck: true)
+        }
+    }
+
+    /// 读存档守卫的当前状态；inPage 为真时，章节比上一轮更早就当场弹窗（不用等重载）
+    private func pollGuard(autoRecoverCheck: Bool) {
         let js = "window.__pcSaveGuardInfo?window.__pcSaveGuardInfo():''"
         webView.evaluateJavaScript(js) { [weak self] result, _ in
             guard let self = self, let json = result as? String, !json.isEmpty,
                   let data = json.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { return }
-            let cur = (obj["cur"] as? NSNumber)?.intValue ?? -1
-            guard let best = obj["best"] as? [String: Any],
+            let cur = (obj["cur"] as? [String: Any])?["c"] as? NSNumber
+            let curChapter = cur?.intValue ?? -1
+            if curChapter >= 0 {
+                if self.lastSeenChapter >= 0, curChapter < self.lastSeenChapter, !self.hasShownGuardAlert {
+                    self.offerGuardRestore(current: curChapter, reason: "打着打着章节从第 \(self.lastSeenChapter + 1) 章变成了第 \(curChapter + 1) 章")
+                }
+                self.lastSeenChapter = max(self.lastSeenChapter, curChapter)
+            }
+            guard autoRecoverCheck, !self.hasShownGuardAlert,
+                  let best = obj["best"] as? [String: Any],
                   let bestChapter = (best["c"] as? NSNumber)?.intValue,
-                  cur >= 0, bestChapter > cur else { return }
-            self.hasShownGuardAlert = true
-            let when = Date(timeIntervalSince1970: ((best["t"] as? NSNumber)?.doubleValue ?? 0) / 1000)
-            let time = Self.snapshotDateFormatter.string(from: when)
-            let alert = UIAlertController(
-                title: "存档好像被退回去了",
-                message: "当前进度在第 \(cur + 1) 章，App 里留着一份第 \(bestChapter + 1) 章 的备份（\(time)）。要用它覆盖现在这个存档吗？",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "用备份恢复", style: .default) { [weak self] _ in
-                self?.restoreGuardBackup()
-            })
-            alert.addAction(UIAlertAction(title: "先不用", style: .cancel))
-            self.present(alert, animated: true)
+                  curChapter >= 0, bestChapter > curChapter
+            else { return }
+            self.offerGuardRestore(current: curChapter, reason: "当前存档在第 \(curChapter + 1) 章，壳里留着一份第 \(bestChapter + 1) 章的备份")
         }
+    }
+
+    private func offerGuardRestore(current: Int, reason: String) {
+        guard !hasShownGuardAlert, presentedViewController == nil else { return }
+        hasShownGuardAlert = true
+        let alert = UIAlertController(
+            title: "存档进度被退回去了",
+            message: reason + "。要用壳里的备份恢复吗？（只覆盖本地存档，不改游戏数据）",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "用备份恢复", style: .default) { [weak self] _ in
+            self?.restoreGuardBackup()
+        })
+        // 拒绝后本次启动不再打扰，需要时摇一摇里手动恢复
+        alert.addAction(UIAlertAction(title: "先不用", style: .cancel))
+        present(alert, animated: true)
     }
 
     private func restoreGuardBackup() {
@@ -509,6 +535,7 @@ final class WebViewController: UIViewController {
         webView.evaluateJavaScript(js) { [weak self] result, _ in
             guard let self = self else { return }
             if (result as? String) == "ok" {
+                self.lastSeenChapter = -1
                 self.showToast("已用壳内备份覆盖存档，正在重新加载…")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.webView.reload() }
             } else {
@@ -1855,7 +1882,7 @@ extension WebViewController: WKNavigationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             self?.updateChapterWatch(notifyRegression: true)
             self?.checkUnreadableSave()
-            self?.checkSaveRegression()
+            self?.pollGuard(autoRecoverCheck: true)
         }
     }
 
