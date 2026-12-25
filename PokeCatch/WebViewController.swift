@@ -585,7 +585,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   setInterval(tick, 800);
   tick();
 })();
-    """#
+"""#
 
     // MARK: - 存档回退提示
 
