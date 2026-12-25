@@ -508,8 +508,12 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(!o) return {};
       var cur = o.cur || {}, last = o.last || {};
       var m = {}, k;
-      for(k in last) if(last[k]) m[k] = last[k];
-      for(k in cur) if(cur[k]) m[k] = cur[k];
+      // 战斗中用本场数据；不在战斗中就用上一场的最终数据（两者不混，避免看着像一直在叠加）
+      if(o.live){
+        for(k in cur) if(cur[k]) m[k] = cur[k];
+      }else{
+        for(k in last) if(last[k]) m[k] = last[k];
+      }
       return m;
     }catch(e){ return {}; }
   }
@@ -564,7 +568,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(!bt.length){ html += '<div style="opacity:.6">再选 Boss 属性，就能按克制排；现在先列出等级靠前的</div>'; }
       else if(!r.length){ html += '<div style="opacity:.6">没读到队伍数据</div>'; }
       else{
-        html += '<div style="opacity:.6;margin-bottom:2px">② 点名字 → 自动搜索</div>';
+        var srcTxt = '';
+        try { var oo = window.__pcOutput; srcTxt = oo && oo.live ? '本场输出' : '上场输出'; } catch(e){ srcTxt = ''; }
+        html += '<div style="display:flex;justify-content:space-between;opacity:.6;margin-bottom:2px"><span>② 点名字 → 自动搜索</span><span style="font-size:9px;opacity:.8">' + srcTxt + '</span></div>';
         for(var j = 0; j < Math.min(10, r.length); j++){
           var m = r[j];
           var col = m.mult > 1 ? '#7ce38b' : (m.mult < 1 ? '#ff8a8a' : '#c9d4ea');
@@ -1250,7 +1256,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         try {
           if (last && Object.keys(last).length) lastRunOutput = last;
           var cur = lastRunFrom(monTotals());
-          window.__pcOutput = { cur: cur, last: lastRunOutput };
+          var live = !!(lastActivity && (now() - lastActivity) <= 12000 && Object.keys(cur).length);
+          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live };
         } catch (err) {}
       }
       // 本场每只宝可梦的输出合计（同一只的多个招式合并），用于打完给个排名
@@ -1628,6 +1635,18 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         flushPending();
         scanDmg();
         pollLog();
+        // 战斗停了很久：结算这一场并清零，防止「本场输出」跨关一直累加
+        try {
+          var t2 = now();
+          if (lastActivity && (t2 - lastActivity) > 25000 && Object.keys(levelRecords).length) {
+            flushPending();
+            archiveRun();
+            resetLevelAll();
+            resetDpsWindow();
+            battleOver = false;
+            lastActivity = 0;
+          }
+        } catch (err) {}
       }, 110);
       setInterval(function(){ post(false); }, 500);
     })();
