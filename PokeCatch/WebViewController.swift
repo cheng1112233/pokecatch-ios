@@ -623,6 +623,17 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
             + '<span style="color:' + col + ';min-width:24px;text-align:right">×' + m.mult + '</span></div>';
         }
+        // 没能对上出招记录的伤害（持续伤害、反击、日志没抓到）
+        var lz = 0;
+        try { var ol = window.__pcOutput; lz = ol ? (ol.loose || 0) : 0; } catch(e2){ lz = 0; }
+        if(lz > 0){
+          html += '<div style="display:flex;gap:4px;padding:3px 0 0;margin-top:2px;border-top:1px solid rgba(255,255,255,.12);opacity:.85">'
+            + '<span style="width:12px"></span>'
+            + '<span style="flex:1;color:#ffcf7a">未归属（持续伤害/反击）</span>'
+            + '<span style="color:#ffcf7a;min-width:34px;text-align:right">' + lz + '</span>'
+            + '<span style="opacity:.5;min-width:30px;text-align:right">-</span>'
+            + '<span style="min-width:24px"></span></div>';
+        }
       }
     }
     if(html !== lastHtml){ el.innerHTML = html; lastHtml = html; }
@@ -729,7 +740,18 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }, true);
     document.body.appendChild(el);
   }
+  function publishKnown(){
+    try{
+      var ms = myMons(), arr = [], seen = {}, i, nm;
+      for(i = 0; i < ms.length; i++){
+        nm = PCDEX[ms[i].id] ? PCDEX[ms[i].id][0] : '';
+        if(nm && !seen[nm]){ seen[nm] = 1; arr.push(nm); }
+      }
+      window.__pcKnown = arr;
+    }catch(e){}
+  }
   function tick(){
+    publishKnown();
     var picker = document.querySelector('#evt-pc') || document.querySelector('.evt-pc');
     if(picker){
       if(!el || !el.isConnected) build();
@@ -1287,7 +1309,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
 
       // 把「本场 / 上一场」每只宝可梦的输出暴露给克制助手面板，让它在排序时也能一起看
-      var lastRunOutput = {}, lastDpsMap = {};
+      var lastRunOutput = {}, lastDpsMap = {}, lastLoose = 0;
       function lastRunFrom(list){
         var m = {}, i;
         for (i = 0; i < list.length; i++) m[list[i][0]] = list[i][1];
@@ -1307,11 +1329,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
               if (span < 800) span = 800;
               dmap[kk] = Math.round(cur[kk] * 1000 / span);
             }
-            if (live) lastDpsMap = dmap;
+            if (live) { lastDpsMap = dmap; lastLoose = loose; }
           } catch (e2) {}
           var el = 0;
           try { el = levelStart ? Math.max(1, Math.round((now() - levelStart) / 1000)) : 0; } catch (e3) {}
-          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live, elapsed: el,
+          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live, elapsed: el, loose: live ? loose : lastLoose,
             dps: live ? dmap : lastDpsMap, lastDps: lastDpsMap };
         } catch (err) {}
       }
@@ -1486,6 +1508,27 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         } catch (err) {}
       }
 
+      // 战斗日志里的名字可能带「Lv100」「野生的」「空格」等前缀，先归一化，尽量对上队伍里的名字，
+      // 否则伤害会归不上去（面板上就显示成「-」）
+      function normName(n){
+        try {
+          if (!n) return '';
+          var t = String(n).replace(/\s+/g, '').replace(/^野生的|^对手的|^敌方的/g, '').replace(/Lv\d+/gi, '').replace(/等级\d+/g, '');
+          if (!t) return '';
+          var known = window.__pcKnown;
+          if (known && known.length) {
+            for (var i = 0; i < known.length; i++) if (known[i] === t) return t;
+            var best = '';
+            for (var j = 0; j < known.length; j++) {
+              var k2 = known[j];
+              if (k2 && t.indexOf(k2) >= 0 && k2.length > best.length) best = k2;
+            }
+            if (best) return best;
+          }
+          return t;
+        } catch (e) { return n || ''; }
+      }
+
       function registerCast(attacker, moveName){
         var t = now();
         if (lastActivity && (t - lastActivity) > IDLE_RESET_MS) { resetDpsWindow(); allyMoves = []; }
@@ -1498,7 +1541,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           battleOver = false;
           sawEnemyThisBattle = false;
         }
-        latestCast = { n: attacker, m: moveName, t: t };
+        latestCast = { n: normName(attacker), m: moveName, t: t };
         castCount++;
         allyMoves.push({ name: moveName, t: t });
         while (allyMoves.length && (t - allyMoves[0].t) > 12000) allyMoves.shift();
