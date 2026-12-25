@@ -517,11 +517,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return m;
     }catch(e){ return {}; }
   }
+  // 秒伤 = 这只的本场总伤害 / 本关已用时长，和顶部「DPS」面板同一口径，加起来接近本关 DPS
   function dpsMap(){
     try{
       var o = window.__pcOutput;
       if(!o) return {};
-      return (o.live ? o.dps : o.lastDps) || {};
+      var el = o.elapsed || 0;
+      if(!el) return (o.live ? o.dps : o.lastDps) || {};
+      var src = o.live ? (o.cur || {}) : (o.last || {});
+      var m = {};
+      for(var k in src){
+        if(!Object.prototype.hasOwnProperty.call(src, k)) continue;
+        if(!src[k]) continue;
+        m[k] = Math.round(src[k] / el);
+      }
+      return m;
     }catch(e){ return {}; }
   }
   function sortMode(){
@@ -542,6 +552,20 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var nm = PCDEX[m.id][0];
       return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0, dps: dps[nm] || 0};
     });
+    var seen = {}, merged = [];
+    for(var q = 0; q < out.length; q++){
+      var it2 = out[q];
+      var g = seen[it2.name];
+      if(g){
+        g.cnt++;
+        if((it2.level || 0) > (g.level || 0)) { g.level = it2.level; g.types = it2.types; g.mult = it2.mult; }
+      } else {
+        it2.cnt = 1;
+        seen[it2.name] = it2;
+        merged.push(it2);
+      }
+    }
+    out = merged;
     var smd = sortMode();
     if(smd === 'sdps'){
       out.sort(function(a, b){ return (b.dps - a.dps) || (b.dmg - a.dmg) || (b.level - a.level); });
@@ -594,7 +618,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + '<span style="opacity:.45;width:12px">' + (j + 1) + '</span>'
             + '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">'
             + (j === 0 ? '<span style="color:#ffd54a">最快</span> ' : '') + m.name
-            + ' <span style="opacity:.5">Lv' + m.level + '</span></span>'
+            + ' <span style="opacity:.5">Lv' + m.level + (m.cnt > 1 ? ' ×' + m.cnt + '只' : '') + '</span></span>'
             + '<span style="opacity:.5;min-width:34px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
             + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
             + '<span style="color:' + col + ';min-width:24px;text-align:right">×' + m.mult + '</span></div>';
@@ -1285,7 +1309,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             }
             if (live) lastDpsMap = dmap;
           } catch (e2) {}
-          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live,
+          var el = 0;
+          try { el = levelStart ? Math.max(1, Math.round((now() - levelStart) / 1000)) : 0; } catch (e3) {}
+          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live, elapsed: el,
             dps: live ? dmap : lastDpsMap, lastDps: lastDpsMap };
         } catch (err) {}
       }
