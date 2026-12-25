@@ -541,7 +541,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     try{ box.focus(); }catch(e){}
     return true;
   }
-  var el = null, open = true, lastHtml = '', dragMoved = false;
+  var el = null, open = true, lastHtml = '', dragMoved = false, dragOn = false;
   function render(){
     if(!el) return;
     var bt = bossTypes();
@@ -588,7 +588,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function build(){
     el = document.createElement('div');
     el.id = 'pc-assist';
-    el.style.cssText = 'position:fixed;z-index:2147483001;width:200px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45)';
+    el.style.cssText = 'position:fixed;z-index:2147483001;width:200px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none';
     var pos = savedPos();
     if (pos) {
       el.style.left = Math.max(0, Math.min(pos.l, innerWidth - 205)) + 'px';
@@ -597,26 +597,52 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       el.style.left = '8px';
       el.style.bottom = '86px';
     }
+    // 拖动：手指按住标题栏移动。必须 touch-action:none，否则页面滚动会把手指抢走（一拖就停）
+    dragOn = false;
+    var dragOx = 0, dragOy = 0, dragX = 0, dragY = 0, dragRaf = 0;
+    function applyPos(){
+      dragRaf = 0;
+      el.style.left = dragX + 'px';
+      el.style.top = dragY + 'px';
+    }
+    function dragMove(ev){
+      if (!dragOn) return;
+      ev.preventDefault();
+      dragX = Math.max(0, Math.min(ev.clientX - dragOx, innerWidth - 60));
+      dragY = Math.max(0, Math.min(ev.clientY - dragOy, innerHeight - 40));
+      if (!dragRaf) dragRaf = requestAnimationFrame(applyPos);
+    }
+    function dragEnd(ev){
+      if (!dragOn) return;
+      dragOn = false;
+      if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+      el.style.left = dragX + 'px';
+      el.style.top = dragY + 'px';
+      savePos(dragX, dragY);
+      dragMoved = true;
+      el.removeEventListener('pointermove', dragMove, true);
+      el.removeEventListener('pointerup', dragEnd, true);
+      el.removeEventListener('pointercancel', dragEnd, true);
+      try { if (ev && ev.pointerId != null && el.releasePointerCapture) el.releasePointerCapture(ev.pointerId); } catch(err){}
+    }
     el.addEventListener('pointerdown', function(e){
       e.stopPropagation();
       var head = e.target.closest('[data-h]');
       if (!head) return;
+      e.preventDefault();
       var r = el.getBoundingClientRect();
-      var ox = e.clientX - r.left, oy = e.clientY - r.top;
-      el.style.left = r.left + 'px'; el.style.top = r.top + 'px'; el.style.bottom = '';
-      var move = function(ev){
-        var x = Math.max(0, Math.min(ev.clientX - ox, innerWidth - 60));
-        var y = Math.max(0, Math.min(ev.clientY - oy, innerHeight - 40));
-        el.style.left = x + 'px'; el.style.top = y + 'px';
-      };
-      var up = function(ev){
-        document.removeEventListener('pointermove', move, true);
-        document.removeEventListener('pointerup', up, true);
-        savePos(parseFloat(el.style.left) || 0, parseFloat(el.style.top) || 0);
-        dragMoved = true;
-      };
-      document.addEventListener('pointermove', move, true);
-      document.addEventListener('pointerup', up, true);
+      dragOx = e.clientX - r.left;
+      dragOy = e.clientY - r.top;
+      dragX = r.left;
+      dragY = r.top;
+      el.style.left = r.left + 'px';
+      el.style.top = r.top + 'px';
+      el.style.bottom = '';
+      dragOn = true;
+      try { if (e.pointerId != null && el.setPointerCapture) el.setPointerCapture(e.pointerId); } catch(err){}
+      el.addEventListener('pointermove', dragMove, true);
+      el.addEventListener('pointerup', dragEnd, true);
+      el.addEventListener('pointercancel', dragEnd, true);
     }, true);
     el.addEventListener('click', function(e){
       e.stopPropagation();
@@ -641,7 +667,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     if(picker){
       if(!el || !el.isConnected) build();
       el.style.display = '';
-      render();
+      if(!dragOn) render();
     } else if(el){
       el.style.display = 'none';
     }
