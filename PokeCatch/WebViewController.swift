@@ -154,6 +154,10 @@ final class WebViewController: UIViewController {
         config.userContentController.addUserScript(
             WKUserScript(source: Self.saveGuardScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
+        // 克制助手：队伍选择界面里列出按 Boss 属性排好序的宝可梦，点名字自动填进搜索框
+        config.userContentController.addUserScript(
+            WKUserScript(source: Self.teamAssistScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
@@ -474,6 +478,113 @@ final class WebViewController: UIViewController {
       document.addEventListener('visibilitychange', function(){ if(document.hidden) grab(); });
       setInterval(grab, 60000);
     })();
+    """#
+
+
+    /// 克制助手脚本：只读本地存档里的队伍 + 内置属性表（从游戏 bundle 提取），
+    /// 在队伍选择弹窗里显示「按 Boss 属性克制排序」的名单，点名字就把该宝可梦填进游戏的搜索框，
+    /// 由你自己点一下上阵，不点击、不修改任何游戏数据。
+    private static let teamAssistScript = #"""
+var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","poison"]],"3":["妙蛙花",["grass","poison"]],"4":["小火龙",["fire"]],"5":["火恐龙",["fire"]],"6":["喷火龙",["fire","flying"]],"7":["杰尼龟",["water"]],"8":["卡咪龟",["water"]],"9":["水箭龟",["water"]],"10":["绿毛虫",["bug"]],"11":["铁甲蛹",["bug"]],"12":["巴大蝶",["bug","flying"]],"13":["独角虫",["bug","poison"]],"14":["铁壳蛹",["bug","poison"]],"15":["大针蜂",["bug","poison"]],"16":["波波",["normal","flying"]],"17":["比比鸟",["normal","flying"]],"18":["大比鸟",["normal","flying"]],"19":["小拉达",["normal"]],"20":["拉达",["normal"]],"21":["烈雀",["normal","flying"]],"22":["大嘴雀",["normal","flying"]],"23":["阿柏蛇",["poison"]],"24":["阿柏怪",["poison"]],"25":["皮卡丘",["electric"]],"26":["雷丘",["electric"]],"27":["穿山鼠",["ground"]],"28":["穿山王",["ground"]],"29":["尼多兰",["poison"]],"30":["尼多娜",["poison"]],"31":["尼多后",["poison","ground"]],"32":["尼多朗",["poison"]],"33":["尼多力诺",["poison"]],"34":["尼多王",["poison","ground"]],"35":["皮皮",["fairy"]],"36":["皮可西",["fairy"]],"37":["六尾",["fire"]],"38":["九尾",["fire"]],"39":["胖丁",["normal","fairy"]],"40":["胖可丁",["normal","fairy"]],"41":["超音蝠",["poison","flying"]],"42":["大嘴蝠",["poison","flying"]],"43":["走路草",["grass","poison"]],"44":["臭臭花",["grass","poison"]],"45":["霸王花",["grass","poison"]],"46":["派拉斯",["bug","grass"]],"47":["派拉斯特",["bug","grass"]],"48":["毛球",["bug","poison"]],"49":["摩鲁蛾",["bug","poison"]],"50":["地鼠",["ground"]],"51":["三地鼠",["ground"]],"52":["喵喵",["normal"]],"53":["猫老大",["normal"]],"54":["可达鸭",["water"]],"55":["哥达鸭",["water"]],"56":["猴怪",["fighting"]],"57":["火暴猴",["fighting"]],"58":["卡蒂狗",["fire"]],"59":["风速狗",["fire"]],"60":["蚊香蝌蚪",["water"]],"61":["蚊香君",["water"]],"62":["蚊香泳士",["water","fighting"]],"63":["凯西",["psychic"]],"64":["勇基拉",["psychic"]],"65":["胡地",["psychic"]],"66":["腕力",["fighting"]],"67":["豪力",["fighting"]],"68":["怪力",["fighting"]],"69":["喇叭芽",["grass","poison"]],"70":["口呆花",["grass","poison"]],"71":["大食花",["grass","poison"]],"72":["玛瑙水母",["water","poison"]],"73":["毒刺水母",["water","poison"]],"74":["小拳石",["rock","ground"]],"75":["隆隆石",["rock","ground"]],"76":["隆隆岩",["rock","ground"]],"77":["小火马",["fire"]],"78":["烈焰马",["fire"]],"79":["呆呆兽",["water","psychic"]],"80":["呆壳兽",["water","psychic"]],"81":["小磁怪",["electric","steel"]],"82":["三合一磁怪",["electric","steel"]],"83":["大葱鸭",["normal","flying"]],"84":["嘟嘟",["normal","flying"]],"85":["嘟嘟利",["normal","flying"]],"86":["小海狮",["water"]],"87":["白海狮",["water","ice"]],"88":["臭泥",["poison"]],"89":["臭臭泥",["poison"]],"90":["大舌贝",["water"]],"91":["刺甲贝",["water","ice"]],"92":["鬼斯",["ghost","poison"]],"93":["鬼斯通",["ghost","poison"]],"94":["耿鬼",["ghost","poison"]],"95":["大岩蛇",["rock","ground"]],"96":["催眠貘",["psychic"]],"97":["引梦貘人",["psychic"]],"98":["大钳蟹",["water"]],"99":["巨钳蟹",["water"]],"100":["霹雳电球",["electric"]],"101":["顽皮雷弹",["electric"]],"102":["蛋蛋",["grass","psychic"]],"103":["椰蛋树",["grass","psychic"]],"104":["卡拉卡拉",["ground"]],"105":["嘎啦嘎啦",["ground"]],"106":["飞腿郎",["fighting"]],"107":["快拳郎",["fighting"]],"108":["大舌头",["normal"]],"109":["瓦斯弹",["poison"]],"110":["双弹瓦斯",["poison"]],"111":["独角犀牛",["ground","rock"]],"112":["钻角犀兽",["ground","rock"]],"113":["吉利蛋",["normal"]],"114":["蔓藤怪",["grass"]],"115":["袋兽",["normal"]],"116":["墨海马",["water"]],"117":["海刺龙",["water"]],"118":["角金鱼",["water"]],"119":["金鱼王",["water"]],"120":["海星星",["water"]],"121":["宝石海星",["water","psychic"]],"122":["魔墙人偶",["psychic","fairy"]],"123":["飞天螳螂",["bug","flying"]],"124":["迷唇姐",["ice","psychic"]],"125":["电击兽",["electric"]],"126":["鸭嘴火兽",["fire"]],"127":["凯罗斯",["bug"]],"128":["肯泰罗",["normal"]],"129":["鲤鱼王",["water"]],"130":["暴鲤龙",["water","flying"]],"131":["拉普拉斯",["water","ice"]],"132":["百变怪",["normal"]],"133":["伊布",["normal"]],"134":["水伊布",["water"]],"135":["雷伊布",["electric"]],"136":["火伊布",["fire"]],"137":["多边兽",["normal"]],"138":["菊石兽",["rock","water"]],"139":["多刺菊石兽",["rock","water"]],"140":["化石盔",["rock","water"]],"141":["镰刀盔",["rock","water"]],"142":["化石翼龙",["rock","flying"]],"143":["卡比兽",["normal"]],"144":["急冻鸟",["ice","flying"]],"145":["闪电鸟",["electric","flying"]],"146":["火焰鸟",["fire","flying"]],"147":["迷你龙",["dragon"]],"148":["哈克龙",["dragon"]],"149":["快龙",["dragon","flying"]],"150":["超梦",["psychic"]],"151":["梦幻",["psychic"]],"152":["菊草叶",["grass"]],"153":["月桂叶",["grass"]],"154":["大竺葵",["grass"]],"155":["火球鼠",["fire"]],"156":["火岩鼠",["fire"]],"157":["火暴兽",["fire"]],"158":["小锯鳄",["water"]],"159":["蓝鳄",["water"]],"160":["大力鳄",["water"]],"161":["尾立",["normal"]],"162":["大尾立",["normal"]],"163":["咕咕",["normal","flying"]],"164":["猫头夜鹰",["normal","flying"]],"165":["芭瓢虫",["bug","flying"]],"166":["安瓢虫",["bug","flying"]],"167":["圆丝蛛",["bug","poison"]],"168":["阿利多斯",["bug","poison"]],"169":["叉字蝠",["poison","flying"]],"170":["灯笼鱼",["water","electric"]],"171":["电灯怪",["water","electric"]],"172":["皮丘",["electric"]],"173":["皮宝宝",["fairy"]],"174":["宝宝丁",["normal","fairy"]],"175":["波克比",["fairy"]],"176":["波克基古",["fairy","flying"]],"177":["天然雀",["psychic","flying"]],"178":["天然鸟",["psychic","flying"]],"179":["咩利羊",["electric"]],"180":["茸茸羊",["electric"]],"181":["电龙",["electric"]],"182":["美丽花",["grass"]],"183":["玛力露",["water","fairy"]],"184":["玛力露丽",["water","fairy"]],"185":["树才怪",["rock"]],"186":["蚊香蛙皇",["water"]],"187":["毽子草",["grass","flying"]],"188":["毽子花",["grass","flying"]],"189":["毽子棉",["grass","flying"]],"190":["长尾怪手",["normal"]],"191":["向日种子",["grass"]],"192":["向日花怪",["grass"]],"193":["蜻蜻蜓",["bug","flying"]],"194":["乌波",["water","ground"]],"195":["沼王",["water","ground"]],"196":["太阳伊布",["psychic"]],"197":["月亮伊布",["dark"]],"198":["黑暗鸦",["dark","flying"]],"199":["呆呆王",["water","psychic"]],"200":["梦妖",["ghost"]],"201":["未知图腾",["psychic"]],"202":["果然翁",["psychic"]],"203":["麒麟奇",["normal","psychic"]],"204":["榛果球",["bug"]],"205":["佛烈托斯",["bug","steel"]],"206":["土龙弟弟",["normal"]],"207":["天蝎",["ground","flying"]],"208":["大钢蛇",["steel","ground"]],"209":["布鲁",["fairy"]],"210":["布鲁皇",["fairy"]],"211":["千针鱼",["water","poison"]],"212":["巨钳螳螂",["bug","steel"]],"213":["壶壶",["bug","rock"]],"214":["赫拉克罗斯",["bug","fighting"]],"215":["狃拉",["dark","ice"]],"216":["熊宝宝",["normal"]],"217":["圈圈熊",["normal"]],"218":["熔岩虫",["fire"]],"219":["熔岩蜗牛",["fire","rock"]],"220":["小山猪",["ice","ground"]],"221":["长毛猪",["ice","ground"]],"222":["太阳珊瑚",["water","rock"]],"223":["铁炮鱼",["water"]],"224":["章鱼桶",["water"]],"225":["信使鸟",["ice","flying"]],"226":["巨翅飞鱼",["water","flying"]],"227":["盔甲鸟",["steel","flying"]],"228":["戴鲁比",["dark","fire"]],"229":["黑鲁加",["dark","fire"]],"230":["刺龙王",["water","dragon"]],"231":["小小象",["ground"]],"232":["顿甲",["ground"]],"233":["多边兽２型",["normal"]],"234":["惊角鹿",["normal"]],"235":["图图犬",["normal"]],"236":["无畏小子",["fighting"]],"237":["战舞郎",["fighting"]],"238":["迷唇娃",["ice","psychic"]],"239":["电击怪",["electric"]],"240":["鸭嘴宝宝",["fire"]],"241":["大奶罐",["normal"]],"242":["幸福蛋",["normal"]],"243":["雷公",["electric"]],"244":["炎帝",["fire"]],"245":["水君",["water"]],"246":["幼基拉斯",["rock","ground"]],"247":["沙基拉斯",["rock","ground"]],"248":["班基拉斯",["rock","dark"]],"249":["洛奇亚",["psychic","flying"]],"250":["凤王",["fire","flying"]],"251":["时拉比",["psychic","grass"]],"252":["木守宫",["grass"]],"253":["森林蜥蜴",["grass"]],"254":["蜥蜴王",["grass"]],"255":["火稚鸡",["fire"]],"256":["力壮鸡",["fire","fighting"]],"257":["火焰鸡",["fire","fighting"]],"258":["水跃鱼",["water"]],"259":["沼跃鱼",["water","ground"]],"260":["巨沼怪",["water","ground"]],"261":["土狼犬",["dark"]],"262":["大狼犬",["dark"]],"263":["蛇纹熊",["normal"]],"264":["直冲熊",["normal"]],"265":["刺尾虫",["bug"]],"266":["甲壳茧",["bug"]],"267":["狩猎凤蝶",["bug","flying"]],"268":["盾甲茧",["bug"]],"269":["毒粉蛾",["bug","poison"]],"270":["莲叶童子",["water","grass"]],"271":["莲帽小童",["water","grass"]],"272":["乐天河童",["water","grass"]],"273":["橡实果",["grass"]],"274":["长鼻叶",["grass","dark"]],"275":["狡猾天狗",["grass","dark"]],"276":["傲骨燕",["normal","flying"]],"277":["大王燕",["normal","flying"]],"278":["长翅鸥",["water","flying"]],"279":["大嘴鸥",["water","flying"]],"280":["拉鲁拉丝",["psychic","fairy"]],"281":["奇鲁莉安",["psychic","fairy"]],"282":["沙奈朵",["psychic","fairy"]],"283":["溜溜糖球",["bug","water"]],"284":["雨翅蛾",["bug","flying"]],"285":["蘑蘑菇",["grass"]],"286":["斗笠菇",["grass","fighting"]],"287":["懒人獭",["normal"]],"288":["过动猿",["normal"]],"289":["请假王",["normal"]],"290":["土居忍士",["bug","ground"]],"291":["铁面忍者",["bug","flying"]],"292":["脱壳忍者",["bug","ghost"]],"293":["咕妞妞",["normal"]],"294":["吼爆弹",["normal"]],"295":["爆音怪",["normal"]],"296":["幕下力士",["fighting"]],"297":["铁掌力士",["fighting"]],"298":["露力丽",["normal","fairy"]],"299":["朝北鼻",["rock"]],"300":["向尾喵",["normal"]],"301":["优雅猫",["normal"]],"302":["勾魂眼",["dark","ghost"]],"303":["大嘴娃",["steel","fairy"]],"304":["可可多拉",["steel","rock"]],"305":["可多拉",["steel","rock"]],"306":["波士可多拉",["steel","rock"]],"307":["玛沙那",["fighting","psychic"]],"308":["恰雷姆",["fighting","psychic"]],"309":["落雷兽",["electric"]],"310":["雷电兽",["electric"]],"311":["正电拍拍",["electric"]],"312":["負电拍拍",["electric"]],"313":["电萤虫",["bug"]],"314":["甜甜萤",["bug"]],"315":["毒蔷薇",["grass","poison"]],"316":["溶食兽",["poison"]],"317":["吞食兽",["poison"]],"318":["利牙鱼",["water","dark"]],"319":["巨牙鲨",["water","dark"]],"320":["吼吼鲸",["water"]],"321":["吼鲸王",["water"]],"322":["呆火驼",["fire","ground"]],"323":["喷火驼",["fire","ground"]],"324":["煤炭龟",["fire"]],"325":["跳跳猪",["psychic"]],"326":["噗噗猪",["psychic"]],"327":["晃晃斑",["normal"]],"328":["大颚蚁",["ground"]],"329":["超音波幼虫",["ground","dragon"]],"330":["沙漠蜻蜓",["ground","dragon"]],"331":["刺球仙人掌",["grass"]],"332":["梦歌仙人掌",["grass","dark"]],"333":["青绵鸟",["normal","flying"]],"334":["七夕青鸟",["dragon","flying"]],"335":["猫鼬斩",["normal"]],"336":["饭匙蛇",["poison"]],"337":["月石",["rock","psychic"]],"338":["太阳岩",["rock","psychic"]],"339":["泥泥鳅",["water","ground"]],"340":["鲶鱼王",["water","ground"]],"341":["龙虾小兵",["water"]],"342":["铁螯龙虾",["water","dark"]],"343":["天秤偶",["ground","psychic"]],"344":["念力土偶",["ground","psychic"]],"345":["触手百合",["rock","grass"]],"346":["摇篮百合",["rock","grass"]],"347":["太古羽虫",["rock","bug"]],"348":["太古盔甲",["rock","bug"]],"349":["丑丑鱼",["water"]],"350":["美纳斯",["water"]],"351":["飘浮泡泡",["normal"]],"352":["变隐龙",["normal"]],"353":["怨影娃娃",["ghost"]],"354":["诅咒娃娃",["ghost"]],"355":["夜巡灵",["ghost"]],"356":["彷徨夜灵",["ghost"]],"357":["热带龙",["grass","flying"]],"358":["风铃铃",["psychic"]],"359":["阿勃梭鲁",["dark"]],"360":["小果然",["psychic"]],"361":["雪童子",["ice"]],"362":["冰鬼护",["ice"]],"363":["海豹球",["ice","water"]],"364":["海魔狮",["ice","water"]],"365":["帝牙海狮",["ice","water"]],"366":["珍珠贝",["water"]],"367":["猎斑鱼",["water"]],"368":["樱花鱼",["water"]],"369":["古空棘鱼",["water","rock"]],"370":["爱心鱼",["water"]],"371":["宝贝龙",["dragon"]],"372":["甲壳龙",["dragon"]],"373":["暴飞龙",["dragon","flying"]],"374":["铁哑铃",["steel","psychic"]],"375":["金属怪",["steel","psychic"]],"376":["巨金怪",["steel","psychic"]],"377":["雷吉洛克",["rock"]],"378":["雷吉艾斯",["ice"]],"379":["雷吉斯奇鲁",["steel"]],"380":["拉帝亚斯",["dragon","psychic"]],"381":["拉帝欧斯",["dragon","psychic"]],"382":["盖欧卡",["water"]],"383":["固拉多",["ground"]],"384":["烈空坐",["dragon","flying"]],"385":["基拉祈",["steel","psychic"]],"386":["代欧奇希斯",["psychic"]],"387":["草苗龟",["grass"]],"388":["树林龟",["grass"]],"389":["土台龟",["grass","ground"]],"390":["小火焰猴",["fire"]],"391":["猛火猴",["fire","fighting"]],"392":["烈焰猴",["fire","fighting"]],"393":["波加曼",["water"]],"394":["波皇子",["water"]],"395":["帝王拿波",["water","steel"]],"396":["姆克儿",["normal","flying"]],"397":["姆克鸟",["normal","flying"]],"398":["姆克鹰",["normal","flying"]],"399":["大牙狸",["normal"]],"400":["大尾狸",["normal","water"]],"401":["圆法师",["bug"]],"402":["音箱蟀",["bug"]],"403":["小猫怪",["electric"]],"404":["勒克猫",["electric"]],"405":["伦琴猫",["electric"]],"406":["含羞苞",["grass","poison"]],"407":["罗丝雷朵",["grass","poison"]],"408":["头盖龙",["rock"]],"409":["战槌龙",["rock"]],"410":["盾甲龙",["rock","steel"]],"411":["护城龙",["rock","steel"]],"412":["结草儿",["bug"]],"413":["结草贵妇",["bug","grass"]],"414":["绅士蛾",["bug","flying"]],"415":["三蜜蜂",["bug","flying"]],"416":["蜂女王",["bug","flying"]]};var PCCHART={"normal":{"rock":0.5,"ghost":0,"steel":0.5},"fire":{"fire":0.5,"water":0.5,"grass":2,"ice":2,"bug":2,"rock":0.5,"dragon":0.5,"steel":2},"water":{"fire":2,"water":0.5,"grass":0.5,"ground":2,"rock":2,"dragon":0.5},"electric":{"water":2,"electric":0.5,"grass":0.5,"ground":0,"flying":2,"dragon":0.5},"grass":{"fire":0.5,"water":2,"grass":0.5,"poison":0.5,"ground":2,"flying":0.5,"bug":0.5,"rock":2,"dragon":0.5,"steel":0.5},"ice":{"fire":0.5,"water":0.5,"grass":2,"ice":0.5,"ground":2,"flying":2,"dragon":2,"steel":0.5},"fighting":{"normal":2,"ice":2,"poison":0.5,"flying":0.5,"psychic":0.5,"bug":0.5,"rock":2,"ghost":0,"dark":2,"steel":2,"fairy":0.5},"poison":{"grass":2,"poison":0.5,"ground":0.5,"rock":0.5,"ghost":0.5,"steel":0,"fairy":2},"ground":{"fire":2,"electric":2,"grass":0.5,"poison":2,"flying":0,"bug":0.5,"rock":2,"steel":2},"flying":{"electric":0.5,"grass":2,"fighting":2,"bug":2,"rock":0.5,"steel":0.5},"psychic":{"fighting":2,"poison":2,"psychic":0.5,"dark":0,"steel":0.5},"bug":{"fire":0.5,"grass":2,"fighting":0.5,"poison":0.5,"flying":0.5,"psychic":2,"ghost":0.5,"dark":2,"steel":0.5,"fairy":0.5},"rock":{"fire":2,"ice":2,"fighting":0.5,"ground":0.5,"flying":2,"bug":2,"steel":0.5},"ghost":{"normal":0,"psychic":2,"ghost":2,"dark":0.5},"dragon":{"dragon":2,"steel":0.5,"fairy":0},"dark":{"fighting":0.5,"psychic":2,"ghost":2,"dark":0.5,"fairy":0.5},"steel":{"fire":0.5,"water":0.5,"electric":0.5,"ice":2,"rock":2,"steel":0.5,"fairy":2},"fairy":{"fire":0.5,"fighting":2,"poison":0.5,"dragon":2,"dark":2,"steel":0.5}};(function(){
+  if (window.__pcTeamAssist) return;
+  window.__pcTeamAssist = 1;
+  var TCN = {normal:'一般',fire:'火',water:'水',grass:'草',electric:'电',ice:'冰',fighting:'格斗',poison:'毒',ground:'地面',flying:'飞行',psychic:'超能',bug:'虫',rock:'岩',ghost:'幽灵',dragon:'龙',dark:'恶',steel:'钢',fairy:'妖精'};
+  var ORDER = ['normal','fire','water','grass','electric','ice','fighting','poison','ground','flying','psychic','bug','rock','ghost','dragon','dark','steel','fairy'];
+  function effOne(at, dt){ var r = PCCHART[at] || {}; return (dt in r) ? r[dt] : 1; }
+  function eff(at, dts){ return effOne(at, dts[0]) * (dts[1] ? effOne(at, dts[1]) : 1); }
+  function bossTypes(){
+    try{ var b = JSON.parse(localStorage.getItem('pcAssistBoss') || '[]'); return Array.isArray(b) ? b : []; }catch(e){ return []; }
+  }
+  function setBossTypes(a){ try{ localStorage.setItem('pcAssistBoss', JSON.stringify(a)); }catch(e){} }
+  function myMons(){
+    try{
+      var s = JSON.parse(localStorage.getItem('gachamon-save-v1') || '{}');
+      return (s.mons || []).filter(function(m){ return m && m.id && PCDEX[m.id]; });
+    }catch(e){ return []; }
+  }
+  function rank(){
+    var bt = bossTypes();
+    if(!bt.length) return [];
+    var out = myMons().map(function(m){
+      var types = PCDEX[m.id][1], best = -1;
+      for(var i = 0; i < types.length; i++){ var v = eff(types[i], bt); if(v > best) best = v; }
+      return {name: PCDEX[m.id][0], types: types, level: m.level || 1, mult: best};
+    });
+    out.sort(function(a, b){ return (b.mult - a.mult) || (b.level - a.level); });
+    return out;
+  }
+  function search(name){
+    var box = document.querySelector('#evt-search');
+    if(!box) return false;
+    box.value = name;
+    try{ box.dispatchEvent(new Event('input', {bubbles: true})); }catch(e){}
+    try{ box.focus(); }catch(e){}
+    return true;
+  }
+  var el = null, open = true, lastHtml = '';
+  function render(){
+    if(!el) return;
+    var bt = bossTypes();
+    var html = '<div data-h="1" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;margin-bottom:4px"><span>克制助手</span><span style="opacity:.55;font-weight:400">' + (open ? '收起' : '展开') + '</span></div>';
+    if(open){
+      html += '<div style="opacity:.6;margin-bottom:3px">① 选 Boss 属性</div><div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px">';
+      for(var i = 0; i < ORDER.length; i++){
+        var t = ORDER[i], on = bt.indexOf(t) >= 0;
+        html += '<span data-t="' + t + '" style="cursor:pointer;padding:1px 4px;border-radius:4px;font-size:10px;background:' + (on ? '#4a7dff' : '#26304a') + '">' + TCN[t] + '</span>';
+      }
+      html += '</div>';
+      var r = rank();
+      if(!bt.length){ html += '<div style="opacity:.6">选好属性后我按克制排序</div>'; }
+      else if(!r.length){ html += '<div style="opacity:.6">没读到队伍数据</div>'; }
+      else{
+        html += '<div style="opacity:.6;margin-bottom:2px">② 点名字 → 自动搜索</div>';
+        for(var j = 0; j < Math.min(10, r.length); j++){
+          var m = r[j];
+          var col = m.mult > 1 ? '#7ce38b' : (m.mult < 1 ? '#ff8a8a' : '#c9d4ea');
+          html += '<div data-n="' + m.name + '" style="cursor:pointer;display:flex;gap:4px;padding:2px 0;border-top:1px solid rgba(255,255,255,.06)">'
+            + '<span style="opacity:.45;width:12px">' + (j + 1) + '</span>'
+            + '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">'
+            + (j === 0 ? '<span style="color:#ffd54a">最快</span> ' : '') + m.name
+            + ' <span style="opacity:.5">Lv' + m.level + '</span></span>'
+            + '<span style="color:' + col + '">×' + m.mult + '</span></div>';
+        }
+      }
+    }
+    if(html !== lastHtml){ el.innerHTML = html; lastHtml = html; }
+  }
+  function build(){
+    el = document.createElement('div');
+    el.id = 'pc-assist';
+    el.style.cssText = 'position:fixed;left:8px;bottom:86px;z-index:2147483001;width:200px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45)';
+    el.addEventListener('pointerdown', function(e){ e.stopPropagation(); }, true);
+    el.addEventListener('click', function(e){
+      e.stopPropagation();
+      var head = e.target.closest('[data-h]');
+      if(head){ open = !open; lastHtml = ''; render(); return; }
+      var chip = e.target.closest('[data-t]');
+      if(chip){
+        var t = chip.getAttribute('data-t'), bt = bossTypes(), k = bt.indexOf(t);
+        if(k >= 0) bt.splice(k, 1); else { if(bt.length >= 2) bt.shift(); bt.push(t); }
+        setBossTypes(bt); lastHtml = ''; render(); return;
+      }
+      var row = e.target.closest('[data-n]');
+      if(row) search(row.getAttribute('data-n'));
+    }, true);
+    document.body.appendChild(el);
+  }
+  function tick(){
+    var picker = document.querySelector('#evt-pc') || document.querySelector('.evt-pc');
+    if(picker){
+      if(!el || !el.isConnected) build();
+      el.style.display = '';
+      render();
+    } else if(el){
+      el.style.display = 'none';
+    }
+  }
+  setInterval(tick, 800);
+  tick();
+})();
     """#
 
     // MARK: - 存档回退提示
