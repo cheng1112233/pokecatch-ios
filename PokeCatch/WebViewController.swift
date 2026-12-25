@@ -521,7 +521,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     try{ box.focus(); }catch(e){}
     return true;
   }
-  var el = null, open = true, lastHtml = '';
+  var el = null, open = true, lastHtml = '', dragMoved = false;
   function render(){
     if(!el) return;
     var bt = bossTypes();
@@ -552,13 +552,50 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }
     if(html !== lastHtml){ el.innerHTML = html; lastHtml = html; }
   }
+  // 面板位置记忆 + 拖动（拖标题栏移动，松手存位置）
+  function savedPos(){
+    try { var p = JSON.parse(localStorage.getItem('pcAssistPos') || 'null'); if (p && isFinite(p.l) && isFinite(p.t)) return p; } catch(e){}
+    return null;
+  }
+  function savePos(x, y){
+    try { localStorage.setItem('pcAssistPos', JSON.stringify({l: Math.round(x), t: Math.round(y)})); } catch(e){}
+  }
   function build(){
     el = document.createElement('div');
     el.id = 'pc-assist';
-    el.style.cssText = 'position:fixed;left:8px;bottom:86px;z-index:2147483001;width:200px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45)';
-    el.addEventListener('pointerdown', function(e){ e.stopPropagation(); }, true);
+    el.style.cssText = 'position:fixed;z-index:2147483001;width:200px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45)';
+    var pos = savedPos();
+    if (pos) {
+      el.style.left = Math.max(0, Math.min(pos.l, innerWidth - 205)) + 'px';
+      el.style.top = Math.max(0, Math.min(pos.t, innerHeight - 120)) + 'px';
+    } else {
+      el.style.left = '8px';
+      el.style.bottom = '86px';
+    }
+    el.addEventListener('pointerdown', function(e){
+      e.stopPropagation();
+      var head = e.target.closest('[data-h]');
+      if (!head) return;
+      var r = el.getBoundingClientRect();
+      var ox = e.clientX - r.left, oy = e.clientY - r.top;
+      el.style.left = r.left + 'px'; el.style.top = r.top + 'px'; el.style.bottom = '';
+      var move = function(ev){
+        var x = Math.max(0, Math.min(ev.clientX - ox, innerWidth - 60));
+        var y = Math.max(0, Math.min(ev.clientY - oy, innerHeight - 40));
+        el.style.left = x + 'px'; el.style.top = y + 'px';
+      };
+      var up = function(ev){
+        document.removeEventListener('pointermove', move, true);
+        document.removeEventListener('pointerup', up, true);
+        savePos(parseFloat(el.style.left) || 0, parseFloat(el.style.top) || 0);
+        dragMoved = true;
+      };
+      document.addEventListener('pointermove', move, true);
+      document.addEventListener('pointerup', up, true);
+    }, true);
     el.addEventListener('click', function(e){
       e.stopPropagation();
+      if (dragMoved) { dragMoved = false; return; }
       var head = e.target.closest('[data-h]');
       if(head){ open = !open; lastHtml = ''; render(); return; }
       var chip = e.target.closest('[data-t]');
@@ -1129,6 +1166,63 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         try { localStorage.setItem('pcDpsHistory', JSON.stringify(history.slice(0, HISTORY_MAX))); } catch (err) {}
       }
 
+      // 本场每只宝可梦的输出合计（同一只的多个招式合并），用于打完给个排名
+      function monTotals(){
+        var map = {}, out = [], k, n;
+        for (k in levelRecords){
+          if (!Object.prototype.hasOwnProperty.call(levelRecords, k)) continue;
+          var r = levelRecords[k];
+          if (!r) continue;
+          n = r.n || '';
+          if (!n) continue;
+          map[n] = (map[n] || 0) + (r.d || 0);
+        }
+        for (n in map){
+          if (!Object.prototype.hasOwnProperty.call(map, n)) continue;
+          out.push([n, map[n]]);
+        }
+        out.sort(function(a, b){ return b[1] - a[1]; });
+        return out;
+      }
+
+      var summaryEl = null, summaryTimer = 0;
+      function closeRunSummary(){
+        if (summaryTimer) { clearTimeout(summaryTimer); summaryTimer = 0; }
+        if (summaryEl && summaryEl.parentNode) summaryEl.parentNode.removeChild(summaryEl);
+        summaryEl = null;
+      }
+      // 打完一场：屏幕上方弹一张「本场输出排名」，输出最高的排第一
+      function showRunSummary(){
+        try {
+          var list = monTotals();
+          if (!list.length) return;
+          closeRunSummary();
+          var total = 0, i;
+          for (i = 0; i < list.length; i++) total += list[i][1];
+          if (!total) return;
+          var wrap = document.createElement('div');
+          wrap.id = 'pc-run-sum';
+          wrap.style.cssText = 'position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:2147483002;min-width:212px;max-width:84vw;background:rgba(14,20,34,.95);border:1px solid #3b4a6b;border-radius:12px;padding:9px 11px;color:#e8eefc;font:12px/1.5 -apple-system,"PingFang SC",sans-serif;box-shadow:0 10px 26px rgba(0,0,0,.5)';
+          var html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>本场输出排名</b><span style="opacity:.55;font-size:11px">合计 ' + total + '</span></div>';
+          for (i = 0; i < Math.min(list.length, 6); i++){
+            var pct = Math.round(list[i][1] * 100 / total);
+            var col = i === 0 ? '#ffd54a' : '#9fb4dc';
+            html += '<div style="display:flex;gap:6px;align-items:center;padding:2px 0">'
+              + '<span style="width:14px;color:' + col + '">' + (i + 1) + '</span>'
+              + '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + list[i][0] + '</span>'
+              + '<span style="color:' + col + '">' + list[i][1] + '</span>'
+              + '<span style="width:34px;text-align:right;opacity:.5">' + pct + '%</span></div>';
+          }
+          html += '<div style="margin-top:6px;opacity:.45;font-size:10px;text-align:center">点一下关闭</div>';
+          wrap.innerHTML = html;
+          wrap.addEventListener('click', function(e){ e.stopPropagation(); closeRunSummary(); }, true);
+          wrap.addEventListener('pointerdown', function(e){ e.stopPropagation(); }, true);
+          document.body.appendChild(wrap);
+          summaryEl = wrap;
+          summaryTimer = setTimeout(closeRunSummary, 12000);
+        } catch (err) {}
+      }
+
       function archiveRun(){
         try {
           if (runArchived) return;
@@ -1142,6 +1236,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if (history.length > HISTORY_MAX) history = history.slice(0, HISTORY_MAX);
           runArchived = true;
           saveHistory();
+          showRunSummary();
         } catch (err) {}
       }
 
