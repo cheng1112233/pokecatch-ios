@@ -148,6 +148,10 @@ final class WebViewController: UIViewController {
         config.userContentController.addUserScript(
             WKUserScript(source: Self.dpsMeterScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
+        // 存档守卫：抢先挂钩 localStorage，游戏云同步想清档/用旧档覆盖时先把原档留一份在壳里
+        config.userContentController.addUserScript(
+            WKUserScript(source: Self.saveGuardScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
@@ -338,6 +342,10 @@ final class WebViewController: UIViewController {
         restore.isEnabled = !snapshots.isEmpty
         sheet.addAction(restore)
 
+        sheet.addAction(UIAlertAction(title: "用壳内备份恢复（存档守卫）", style: .default) { [weak self] _ in
+            self?.restoreGuardBackup()
+        })
+
         sheet.addAction(UIAlertAction(title: "从游戏损坏备份恢复", style: .default) { [weak self] _ in
             self?.restoreUnreadableBackup()
         })
@@ -368,6 +376,145 @@ final class WebViewController: UIViewController {
             pop.permittedArrowDirections = []
         }
         present(sheet, animated: true)
+    }
+
+
+    /// 存档守卫脚本（注入在最前面）：
+    /// 游戏云同步在重连/换设备时会把本地 `gachamon-save-v1` 删掉或覆盖成旧档（这就是「第六章变回第一章」的根源），
+    /// 这里劫持 Storage.prototype 的 setItem / removeItem，在清档或降级覆盖之前把原档存进 `pcShellBak`（保留章节最高的几份）。
+    /// 只做本机备份，不改游戏数据本身。
+    private static let saveGuardScript = #"""
+    (function(){
+      if (window.__pcSaveGuard) return;
+      window.__pcSaveGuard = 1;
+      var KEY = 'gachamon-save-v1', BAK = 'pcShellBak', MAX = 6;
+      function ch(v){
+        try{
+          var o = JSON.parse(v);
+          var a = o && o.adv;
+          if(!a) return -1;
+          var c = (typeof a.unlocked === 'number' ? a.unlocked : a.chapter);
+          return typeof c === 'number' ? c : -1;
+        }catch(e){ return -1; }
+      }
+      var P = Storage.prototype;
+      var origSet = P.setItem, origGet = P.getItem, origRemove = P.removeItem;
+      function keep(v, why){
+        try{
+          if(typeof v !== 'string' || v.length < 200) return;
+          var c = ch(v);
+          if(c < 0) return;
+          var list = [];
+          try{ list = JSON.parse(localStorage.getItem(BAK) || '[]') || []; }catch(e){ list = []; }
+          list = list.filter(function(it){ return it && it.v !== v; });
+          list.unshift({t: Date.now(), c: c, why: why || '', v: v});
+          list.sort(function(a, b){ return (b.c - a.c) || (b.t - a.t); });
+          if(list.length > MAX) list = list.slice(0, MAX);
+          origSet.call(localStorage, BAK, JSON.stringify(list));
+        }catch(e){}
+      }
+      P.setItem = function(k, v){
+        try{
+          if(k === KEY && typeof v === 'string'){
+            var old = origGet.call(this, k);
+            var co = ch(old), cn = ch(v);
+            if(old && old !== v && co >= 0 && cn >= 0 && co > cn) keep(old, 'overwrite');
+          }
+        }catch(e){}
+        return origSet.call(this, k, v);
+      };
+      P.removeItem = function(k){
+        try{
+          if(k === KEY){
+            var old = origGet.call(this, k);
+            if(old) keep(old, 'remove');
+          }
+        }catch(e){}
+        return origRemove.call(this, k);
+      };
+      function grab(){
+        try{
+          var v = origGet.call(localStorage, KEY);
+          if(v) keep(v, 'auto');
+        }catch(e){}
+      }
+      function best(){
+        try{
+          var list = JSON.parse(localStorage.getItem(BAK) || '[]') || [];
+          for(var i = 0; i < list.length; i++){
+            var it = list[i];
+            if(it && typeof it.v === 'string' && it.c >= 0) return it;
+          }
+        }catch(e){}
+        return null;
+      }
+      window.__pcSaveGuardInfo = function(){
+        try{
+          var cur = ch(origGet.call(localStorage, KEY));
+          var b = best();
+          return JSON.stringify({cur: cur, best: b ? {c: b.c, t: b.t} : null});
+        }catch(e){ return ''; }
+      };
+      window.__pcSaveGuardRestore = function(){
+        var b = best();
+        if(!b) return 'none';
+        try{
+          var cur = origGet.call(localStorage, KEY);
+          if(cur) keep(cur, 'before-restore');
+          origSet.call(localStorage, KEY, b.v);
+          return 'ok';
+        }catch(e){ return 'err'; }
+      };
+      grab();
+      document.addEventListener('visibilitychange', function(){ if(document.hidden) grab(); });
+      setInterval(grab, 60000);
+    })();
+    """#
+
+    // MARK: - 存档回退提示
+
+    private var hasShownGuardAlert = false
+
+    /// 比对当前章节与壳内备份：备份更靠后就弹窗问要不要恢复
+    private func checkSaveRegression() {
+        guard !hasShownGuardAlert else { return }
+        let js = "window.__pcSaveGuardInfo?window.__pcSaveGuardInfo():''"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self, let json = result as? String, !json.isEmpty,
+                  let data = json.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { return }
+            let cur = (obj["cur"] as? NSNumber)?.intValue ?? -1
+            guard let best = obj["best"] as? [String: Any],
+                  let bestChapter = (best["c"] as? NSNumber)?.intValue,
+                  cur >= 0, bestChapter > cur else { return }
+            self.hasShownGuardAlert = true
+            let when = Date(timeIntervalSince1970: ((best["t"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+            let time = Self.snapshotDateFormatter.string(from: when)
+            let alert = UIAlertController(
+                title: "存档好像被退回去了",
+                message: "当前进度在第 \(cur + 1) 章，App 里留着一份第 \(bestChapter + 1) 章 的备份（\(time)）。要用它覆盖现在这个存档吗？",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "用备份恢复", style: .default) { [weak self] _ in
+                self?.restoreGuardBackup()
+            })
+            alert.addAction(UIAlertAction(title: "先不用", style: .cancel))
+            self.present(alert, animated: true)
+        }
+    }
+
+    private func restoreGuardBackup() {
+        let js = "window.__pcSaveGuardRestore?window.__pcSaveGuardRestore():'none'"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self else { return }
+            if (result as? String) == "ok" {
+                self.showToast("已用壳内备份覆盖存档，正在重新加载…")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.webView.reload() }
+            } else {
+                self.showToast("没有可用的壳内备份")
+            }
+        }
     }
 
     // MARK: - 存档快照（时间机器）
@@ -1708,6 +1855,7 @@ extension WebViewController: WKNavigationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             self?.updateChapterWatch(notifyRegression: true)
             self?.checkUnreadableSave()
+            self?.checkSaveRegression()
         }
     }
 
