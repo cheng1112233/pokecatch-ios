@@ -517,20 +517,35 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return m;
     }catch(e){ return {}; }
   }
+  function dpsMap(){
+    try{
+      var o = window.__pcOutput;
+      if(!o) return {};
+      return (o.live ? o.dps : o.lastDps) || {};
+    }catch(e){ return {}; }
+  }
   function sortMode(){
-    try{ return localStorage.getItem('pcAssistSort') === 'dps' ? 'dps' : 'type'; }catch(e){ return 'type'; }
+    try{
+      var v = localStorage.getItem('pcAssistSort');
+      if(v === 'dps' || v === 'sdps') return v;
+      return 'type';
+    }catch(e){ return 'type'; }
   }
   function setSortMode(v){ try{ localStorage.setItem('pcAssistSort', v); }catch(e){} }
   function rank(){
     var bt = bossTypes();
     var dmg = outputMap();
+    var dps = dpsMap();
     var out = myMons().map(function(m){
       var types = PCDEX[m.id][1], best = bt.length ? -1 : 0;
       for(var i = 0; i < types.length && bt.length; i++){ var v = eff(types[i], bt); if(v > best) best = v; }
       var nm = PCDEX[m.id][0];
-      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0};
+      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0, dps: dps[nm] || 0};
     });
-    if(sortMode() === 'dps'){
+    var smd = sortMode();
+    if(smd === 'sdps'){
+      out.sort(function(a, b){ return (b.dps - a.dps) || (b.dmg - a.dmg) || (b.level - a.level); });
+    } else if(smd === 'dps'){
       out.sort(function(a, b){ return (b.dmg - a.dmg) || (b.mult - a.mult) || (b.level - a.level); });
     } else {
       out.sort(function(a, b){ return (b.mult - a.mult) || (b.level - a.level); });
@@ -556,7 +571,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + (open ? '收起' : '展开') + '</span></div>';
     html += '<div style="display:flex;gap:4px;margin-bottom:5px">'
       + '<span data-s="type" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'type' ? '#4a7dff' : '#26304a') + '">按克制</span>'
-      + '<span data-s="dps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'dps' ? '#4a7dff' : '#26304a') + '">按输出</span></div>';
+      + '<span data-s="dps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'dps' ? '#4a7dff' : '#26304a') + '">按输出</span>'
+      + '<span data-s="sdps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'sdps' ? '#4a7dff' : '#26304a') + '">按秒伤</span></div>';
     if(open){
       html += '<div style="opacity:.6;margin-bottom:3px">① 选 Boss 属性</div><div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px">';
       for(var i = 0; i < ORDER.length; i++){
@@ -565,11 +581,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       html += '</div>';
       var r = rank();
-      if(!bt.length){ html += '<div style="opacity:.6">再选 Boss 属性，就能按克制排；现在先列出等级靠前的</div>'; }
+      if(sm === 'type' && !bt.length){ html += '<div style="opacity:.6">再选 Boss 属性，就能按克制排；点「按输出/按秒伤」可直接看数据</div>'; }
       else if(!r.length){ html += '<div style="opacity:.6">没读到队伍数据</div>'; }
       else{
         var srcTxt = '';
-        try { var oo = window.__pcOutput; srcTxt = oo && oo.live ? '本场输出' : '上场输出'; } catch(e){ srcTxt = ''; }
+        try { var oo = window.__pcOutput; srcTxt = oo && oo.live ? '本场 输出·秒伤' : '上场 输出·秒伤'; } catch(e){ srcTxt = ''; }
         html += '<div style="display:flex;justify-content:space-between;opacity:.6;margin-bottom:2px"><span>② 点名字 → 自动搜索</span><span style="font-size:9px;opacity:.8">' + srcTxt + '</span></div>';
         for(var j = 0; j < Math.min(10, r.length); j++){
           var m = r[j];
@@ -579,8 +595,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">'
             + (j === 0 ? '<span style="color:#ffd54a">最快</span> ' : '') + m.name
             + ' <span style="opacity:.5">Lv' + m.level + '</span></span>'
-            + '<span style="opacity:.5;min-width:36px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
-            + '<span style="color:' + col + ';min-width:26px;text-align:right">×' + m.mult + '</span></div>';
+            + '<span style="opacity:.5;min-width:34px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
+            + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
+            + '<span style="color:' + col + ';min-width:24px;text-align:right">×' + m.mult + '</span></div>';
         }
       }
     }
@@ -597,7 +614,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function build(){
     el = document.createElement('div');
     el.id = 'pc-assist';
-    el.style.cssText = 'position:fixed;z-index:2147483001;width:200px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none';
+    el.style.cssText = 'position:fixed;z-index:2147483001;width:216px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none';
     var pos = savedPos();
     if (pos) {
       el.style.left = Math.max(0, Math.min(pos.l, innerWidth - 205)) + 'px';
@@ -1246,7 +1263,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
 
       // 把「本场 / 上一场」每只宝可梦的输出暴露给克制助手面板，让它在排序时也能一起看
-      var lastRunOutput = {};
+      var lastRunOutput = {}, lastDpsMap = {};
       function lastRunFrom(list){
         var m = {}, i;
         for (i = 0; i < list.length; i++) m[list[i][0]] = list[i][1];
@@ -1257,7 +1274,19 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if (last && Object.keys(last).length) lastRunOutput = last;
           var cur = lastRunFrom(monTotals());
           var live = !!(lastActivity && (now() - lastActivity) <= 12000 && Object.keys(cur).length);
-          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live };
+          var dmap = {};
+          try {
+            for (var kk in cur) {
+              if (!Object.prototype.hasOwnProperty.call(cur, kk)) continue;
+              var sp = monSpan[kk];
+              var span = sp ? (sp.l - sp.f + 600) : 0;
+              if (span < 800) span = 800;
+              dmap[kk] = Math.round(cur[kk] * 1000 / span);
+            }
+            if (live) lastDpsMap = dmap;
+          } catch (e2) {}
+          window.__pcOutput = { cur: cur, last: lastRunOutput, live: live,
+            dps: live ? dmap : lastDpsMap, lastDps: lastDpsMap };
         } catch (err) {}
       }
       // 本场每只宝可梦的输出合计（同一只的多个招式合并），用于打完给个排名
@@ -1338,6 +1367,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       function resetLevelAll(){
         runArchived = false;
         levelRecords = {};
+        monSpan = {};
         latestCast = null;
         pending = [];
         loose = 0;
@@ -1353,11 +1383,16 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         total = 0;
       }
 
+      var monSpan = {};   // 宝可梦名 -> {f: 首次伤害时间, l: 最近伤害时间}，用于算秒伤
       function addToRecords(n, m, v){
         var key = n + '\u0001' + m;
         var r = levelRecords[key];
         if (!r) r = levelRecords[key] = { n: n, m: m, d: 0 };
         r.d += v;
+        var t = now();
+        var sp = monSpan[n];
+        if (!sp) monSpan[n] = { f: t, l: t };
+        else { if (t < sp.f) sp.f = t; if (t > sp.l) sp.l = t; }
       }
 
       // 飘字先排队 ~240ms：这游戏的伤害数字常常比战斗日志先出现，
