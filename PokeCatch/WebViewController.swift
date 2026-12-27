@@ -679,7 +679,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(pct < 0) return null;
       pct = Math.max(0, Math.min(100, pct));
       var tot = o.total || 0, dnow = o.dpsNow || 0;
-      var res = { pct: Math.round(pct), dps: dnow, eta: 0 };
+      // 敌人满血但已有一堆累计伤害 = 上一场刚结束、新一场才开打，别把旧 DPS 当本场
+      var res = { pct: Math.round(pct), dps: dnow, eta: 0, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
       if(pct > 0 && pct < 100 && tot > 0 && dnow > 0){
         var fullHp = tot / (1 - pct / 100);
         var rest = fullHp - tot;
@@ -735,6 +736,50 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){ return 'type'; }
   }
   function setSortMode(v){ try{ localStorage.setItem('pcAssistSort', v); }catch(e){} }
+  function teamRows(){
+    try{ return [].slice.call(document.querySelectorAll('#team-rail .tr-row')); }catch(e){ return []; }
+  }
+  // 场上还剩几只没倒（防翻车：只剩 1-2 只时提醒）
+  function aliveCount(){
+    var r = teamRows(), n = 0, i;
+    for(i = 0; i < r.length; i++) if(!r[i].classList.contains('ko')) n++;
+    return n;
+  }
+  // 下一只会自动上场的（按队伍顺序跳过已倒下的），顺带算它会不会被 Boss 克
+  function nextUp(){
+    try{
+      var rows = teamRows();
+      if(!rows.length) return null;
+      var ai = -1, i;
+      for(i = 0; i < rows.length; i++) if(rows[i].classList.contains('active')) ai = i;
+      for(var j = 1; j <= rows.length; j++){
+        var r = rows[(ai + j) % rows.length];
+        if(!r || r.classList.contains('ko')) continue;
+        var uid = r.getAttribute('data-uid'), id = UID2ID[uid];
+        var nm = (id && PCDEX[id]) ? PCDEX[id][0] : String(r.getAttribute('title') || '').split('—')[0].trim();
+        var taken = 0;
+        if(id && PCDEX[id]){
+          var bt = activeBossTypes(), ty = PCDEX[id][1];
+          for(var q = 0; q < bt.length; q++){ var v = eff(bt[q], ty); if(v > taken) taken = v; }
+        }
+        return { name: nm, taken: taken };
+      }
+      return null;
+    }catch(e){ return null; }
+  }
+  // 敌方身上的异常状态（中毒/睡眠会持续掉血，ETA 会更快）
+  function enemyState(){
+    try{
+      var e = document.querySelector('#enemy-slot .enemy:not(.fxclone)');
+      if(!e) return '';
+      var c = String(e.className || ''), out = [], k;
+      var map = {psn:'中毒', sleep:'睡眠', slp:'睡眠', brn:'烧伤', par:'麻痹', frz:'冰冻', tox:'剧毒'};
+      for(k in map) if(c.indexOf('st-' + k) >= 0) out.push(map[k]);
+      var m = String(e.innerText || '').match(/(\d+)\s*(PSN|SLP|BRN|PAR|FRZ|TOX)/);
+      if(m){ var nm2 = ({PSN:'中毒',SLP:'睡眠',BRN:'烧伤',PAR:'麻痹',FRZ:'冰冻',TOX:'剧毒'})[m[2]]; if(out.indexOf(nm2) < 0) out.push(nm2 + m[1]); }
+      return out.join('·');
+    }catch(e){ return ''; }
+  }
   // 当前在场的那只（左侧队伍栏 active 行）
   function activeName(){
     try{
@@ -814,9 +859,13 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         bars += '</span>';
       }
       var tag = (bossNow && bossNow.name) ? bossNow.name : '';
+      var alive0 = aliveCount();
       var et2 = etaInfo();
       var info = '';
-      if(et2){
+      if(et2 && et2.fresh){ et2 = null; }
+      if(alive0 > 0 && alive0 <= 2){
+        info = '<span style="font-size:10px;font-weight:700;color:#ff6b6b">剩 ' + alive0 + ' 只</span>';
+      } else if(et2){
         var c2 = et2.pct <= 30 ? '#ff8a8a' : (et2.pct <= 60 ? '#ffd54a' : '#9fd8b0');
         info = '<span style="font-size:10px;font-weight:700;color:' + c2 + '">'
           + (et2.pct <= 0 ? '击倒' : (et2.eta ? '≈' + et2.eta + 's' : et2.pct + '%')) + '</span>';
@@ -847,15 +896,25 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       html += '</div>';
     }
+    // 敌方异常状态：中毒/睡眠在持续掉血，等于白送伤害
+    var es0 = enemyState();
+    if(es0) html += '<div style="font-size:10px;margin:0 0 5px;color:#c9a7ff">敌 ' + es0 + ' · 状态在掉血</div>';
     var eta = etaInfo();
     if(eta){
       var etaCol = '#9fd8b0';
       if(eta.eta > 60) etaCol = '#ff8a8a';
       else if(eta.eta > 30) etaCol = '#ffd54a';
       html += '<div style="display:flex;justify-content:space-between;font-size:10px;margin:0 0 5px;color:#c9d4ea">'
-        + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b> · <span style="opacity:.7">' + eta.dps + '/s</span></span>'
-        + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.pct <= 0 ? '已击倒' : (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…')) + '</span></div>';
+        + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b> · <span style="opacity:.7">' + (eta.fresh ? '—' : eta.dps + '/s') + '</span></span>'
+        + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.pct <= 0 ? '已击倒' : (eta.fresh ? '刚开打' : (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…'))) + '</span></div>';
     }
+    // 下一只自动上场的：如果它会被 Boss 克，提前说一句，好换顺序或吃药
+    try{
+      var nu = nextUp();
+      if(nu && nu.taken > 1){
+        html += '<div style="font-size:10px;margin:0 0 5px;color:#ff9d9d">↓ 下一只 <b>' + nu.name + '</b> 会被克（×' + nu.taken + '），可先换顺序</div>';
+      }
+    }catch(e){}
     // 一句话建议：只有在队里有明显更克制的、且当前那只差两个倍率档时才提示
     try{
       var rk0 = rank(), top0 = rk0.length ? rk0[0] : null, cur0 = activeName();
