@@ -585,6 +585,31 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     return out;
   }
   function hpColor(p){ return p > 50 ? '#5fdc8a' : (p > 25 ? '#ffd54a' : '#ff6b6b'); }
+  // 预计还要打多久：已造成伤害 ÷ 已打掉的血量比例 = 整条血需要的伤害，再除以当前 DPS
+  function etaInfo(){
+    try{
+      var o = window.__pcOutput;
+      if(!o || !o.live) return null;
+      var pct = (typeof o.enemyPct === 'number') ? o.enemyPct : -1;
+      if(pct < 0) return null;
+      pct = Math.max(0, Math.min(100, pct));
+      var tot = o.total || 0, dnow = o.dpsNow || 0;
+      var res = { pct: Math.round(pct), dps: dnow, eta: 0 };
+      if(pct > 0 && pct < 100 && tot > 0 && dnow > 0){
+        var fullHp = tot / (1 - pct / 100);
+        var rest = fullHp - tot;
+        if(rest > 0) res.eta = Math.max(1, Math.round(rest / dnow));
+      }
+      return res;
+    }catch(e){ return null; }
+  }
+  function movesOf(name){
+    try{
+      var o = window.__pcOutput;
+      var m = (o && o.moves) ? o.moves[name] : null;
+      return m || [];
+    }catch(e){ return []; }
+  }
   function outputMap(){
     try{
       var o = window.__pcOutput;
@@ -671,7 +696,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     return true;
   }
   var el = null, open = true, lastHtml = '', dragMoved = false, dragOn = false;
-  var curMode = 'full', manualFull = false;
+  var curMode = 'full', manualFull = false, expandName = '';
   function render(){
     if(!el) return;
     var bt = activeBossTypes();
@@ -717,6 +742,15 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       html += '</div>';
     }
+    var eta = etaInfo();
+    if(eta){
+      var etaCol = '#9fd8b0';
+      if(eta.eta > 60) etaCol = '#ff8a8a';
+      else if(eta.eta > 30) etaCol = '#ffd54a';
+      html += '<div style="display:flex;justify-content:space-between;font-size:10px;margin:0 0 5px;color:#c9d4ea">'
+        + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b> · <span style="opacity:.7">' + eta.dps + '/s</span></span>'
+        + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…') + '</span></div>';
+    }
     var bLine = '';
     if(bossNow && bossNow.name){
       var tcn = [];
@@ -759,7 +793,26 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + ' <span style="opacity:.5">Lv' + m.level + (m.cnt > 1 ? ' ×' + m.cnt + '只' : '') + '</span></span>'
             + '<span style="opacity:.5;min-width:34px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
             + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
-            + '<span style="color:' + col + ';min-width:24px;text-align:right">×' + m.mult + '</span></div>';
+            + '<span style="color:' + col + ';min-width:22px;text-align:right">×' + m.mult + '</span>'
+            + '<span data-m="' + m.name + '" style="cursor:pointer;width:10px;text-align:right;color:#7b8db0;font-size:9px">' + (expandName === m.name ? '▾' : '▸') + '</span></div>';
+          // 展开：这只宝可梦每招打了多少
+          if(expandName === m.name){
+            var mvs = movesOf(m.name), sumD = 0, mi;
+            for(mi = 0; mi < mvs.length; mi++) sumD += mvs[mi][1];
+            if(!mvs.length){
+              html += '<div style="padding:2px 0 3px 16px;font-size:10px;opacity:.55">这场还没记到招式</div>';
+            } else {
+              html += '<div style="padding:1px 0 4px 16px">';
+              for(mi = 0; mi < Math.min(5, mvs.length); mi++){
+                var pc2 = sumD ? Math.round(mvs[mi][1] * 100 / sumD) : 0;
+                html += '<div style="display:flex;gap:4px;font-size:10px;line-height:1.5;color:#a9bcdc">'
+                  + '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">· ' + mvs[mi][0] + '</span>'
+                  + '<span style="opacity:.8">' + mvs[mi][1] + '</span>'
+                  + '<span style="width:26px;text-align:right;opacity:.5">' + pc2 + '%</span></div>';
+              }
+              html += '</div>';
+            }
+          }
         }
         if(hasDanger) html += '<div style="opacity:.55;font-size:9px;margin-top:2px">⚠ 会被 Boss 克制，别先上</div>';
         // 通关用时对比：本场已用 / 上一场 / 近 10 场平均
@@ -899,6 +952,12 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       var head = e.target.closest('[data-h]');
       if(head){ return; }
+      var mbtn = e.target.closest('[data-m]');
+      if(mbtn){
+        var mn = mbtn.getAttribute('data-m');
+        expandName = (expandName === mn) ? '' : mn;
+        lastHtml = ''; render(); return;
+      }
       var sbtn = e.target.closest('[data-s]');
       if(sbtn){ setSortMode(sbtn.getAttribute('data-s')); lastHtml = ''; render(); return; }
       var chip = e.target.closest('[data-t]');
@@ -1514,8 +1573,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             }
             if (dn) avgDur = Math.round(dsum / dn);
           } catch (e4) {}
+          var tot = 0, dpsNow = 0, ep = -1, mv = {};
+          try {
+            tot = total || 0;
+            var cut3 = now() - WINDOW_MS, s3 = 0;
+            for (var ei = events.length - 1; ei >= 0; ei--) {
+              if (events[ei].t >= cut3) s3 += events[ei].d; else break;
+            }
+            var sp3 = WINDOW_MS;
+            if (levelStart && (now() - levelStart) < WINDOW_MS) sp3 = Math.max(1000, now() - levelStart);
+            dpsNow = Math.round(s3 / (sp3 / 1000));
+            ep = enemyPct();
+            mv = moveBreakdown();
+          } catch (e6) {}
           window.__pcOutput = { cur: cur, last: lastRunOutput, live: live, elapsed: el, loose: live ? loose : lastLoose,
-            lastDur: lDur, avgDur: avgDur,
+            lastDur: lDur, avgDur: avgDur, total: tot, dpsNow: dpsNow, enemyPct: ep, moves: mv,
             dps: live ? dmap : lastDpsMap, lastDps: lastDpsMap };
         } catch (err) {}
       }
@@ -1614,6 +1686,36 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         total = 0;
       }
 
+      // 敌方剩余血量百分比（读敌方血条宽度，只读）
+      function enemyPct(){
+        try {
+          var e = document.querySelector('#enemy-slot .enemy:not(.fxclone)');
+          if (!e) return -1;
+          var bar = e.querySelector('.hp > div');
+          if (!bar) return -1;
+          var w = parseFloat(bar.style.width);
+          if (!isFinite(w)) return -1;
+          return Math.max(0, Math.min(100, w));
+        } catch (err) { return -1; }
+      }
+      // 每只宝可梦的招式拆分 [[招式, 伤害], ...]（按伤害降序）
+      function moveBreakdown(){
+        var by = {}, k;
+        try {
+          for (k in levelRecords) {
+            if (!Object.prototype.hasOwnProperty.call(levelRecords, k)) continue;
+            var r = levelRecords[k];
+            if (!r || !r.n) continue;
+            if (!by[r.n]) by[r.n] = [];
+            by[r.n].push([r.m, r.d]);
+          }
+          for (k in by) {
+            if (!Object.prototype.hasOwnProperty.call(by, k)) continue;
+            by[k].sort(function(a, b){ return b[1] - a[1]; });
+          }
+        } catch (err) {}
+        return by;
+      }
       var monSpan = {};   // 宝可梦名 -> {f: 首次伤害时间, l: 最近伤害时间}，用于算秒伤
       function addToRecords(n, m, v){
         var key = n + '\u0001' + m;
