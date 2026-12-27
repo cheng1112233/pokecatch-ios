@@ -738,6 +738,22 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return dTot / (dPct / 100);
     }catch(e){ return 0; }
   }
+  // 最近 lo~hi 秒的持续输出（用同一批采样点，避开「菜单/idle 时间」把平均拉低）
+  function dpsOver(lo, hi){
+    try{
+      if(!bossHpSamp.length) return 0;
+      var now = Date.now(), cur = bossHpSamp[bossHpSamp.length - 1], base = null, i;
+      for(i = bossHpSamp.length - 1; i >= 0; i--){
+        var age = (now - bossHpSamp[i].t) / 1000;
+        if(age >= lo && age <= hi){ base = bossHpSamp[i]; break; }
+        if(age > hi) break;
+      }
+      if(!base) return 0;
+      var dt = (cur.t - base.t) / 1000, dTot = cur.tot - base.tot;
+      if(dt < 1 || dTot <= 0) return 0;
+      return dTot / dt;
+    }catch(e){ return 0; }
+  }
   function etaInfo(){
     try{
       var o = window.__pcOutput;
@@ -746,6 +762,12 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(pct < 0) return null;
       pct = Math.max(0, Math.min(100, pct));
       var tot = o.total || 0, dnow = o.dpsNow || 0;
+      // 近 10 秒的 dpsNow 偏「峰值」，实机验证会比真实持续输出高 40% 左右（ETA 因此乐观 1/3），
+      // 用「本场累计 ÷ 本场已用时」当持续输出更接近真实
+      // 队伍会倒人（本场输出越打越低），只取近 20 秒反而乐观：取「近 15 秒」和「近 35 秒」里较小的那个
+      var s1 = dpsOver(8, 18), s2 = dpsOver(24, 40), sus = 0;
+      if(s1 > 0 && s2 > 0) sus = Math.min(s1, s2); else sus = s1 || s2;
+      if(sus > 0) dnow = Math.round(sus);
       // 敌人满血但已有一堆累计伤害 = 上一场刚结束、新一场才开打，别把旧 DPS 当本场
       var res = { pct: Math.round(pct), dps: dnow, eta: 0, full: 0, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
       if(pct > 0 && pct < 100 && dnow > 0){
