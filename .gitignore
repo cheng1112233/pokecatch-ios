@@ -10,3 +10,6 @@ Payload/
 
 # 系统
 .DS_Store
+# 本地授权态（勿提交）
+.gh-device/
+askpass.sh

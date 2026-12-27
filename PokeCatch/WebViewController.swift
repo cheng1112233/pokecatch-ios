@@ -499,9 +499,25 @@ final class WebViewController: UIViewController {
     var ts = o.teamSets;
     if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on] && ts.list[ts.on].length === w.length) ts.list[ts.on] = w.slice();
   }catch(e2){}
+  // 野外/活动路线、传说区队伍另有自己的顺序（游戏按它们决定谁先上场），同样重排
+  try{
+    var key = w.slice().sort().join(',');
+    var fix = function(a){
+      if(!Array.isArray(a) || a.length !== w.length) return a;
+      return (a.slice().sort().join(',') === key) ? w.slice() : a;
+    };
+    if(o.road) o.road = fix(o.road);
+    var et = o.eventTeams;
+    if(et){
+      var zid = (o.adv && o.adv.zone) ? (typeof o.adv.zone === 'object' ? o.adv.zone.id : o.adv.zone) : null;
+      if(zid && et['zone:' + zid]) et['zone:' + zid] = fix(et['zone:' + zid]);
+      if(o.adv && o.adv.event && et['zone:' + o.adv.event]) et['zone:' + o.adv.event] = fix(et['zone:' + o.adv.event]);
+    }
+    if(o.bloc && o.bloc.last && o.bloc.last.team) o.bloc.last.team = fix(o.bloc.last.team);
+  }catch(e3){}
   localStorage.setItem('gachamon-save-v1', JSON.stringify(o));
 }catch(e){}})();
-    """#
+"""#
 
 
     /// 克制助手脚本：只读本地存档里的队伍 + 内置属性表（从游戏 bundle 提取），
@@ -909,6 +925,23 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   }
   function rank(){
     var bt = activeBossTypes();
+    var secMap = {}, secFMap = {}, knownMap = {};
+    try{
+      var bi0 = basisInfo(), rest0 = restHpNow(), list0 = myMons(), i0;
+      var bt0 = activeBossTypes();
+      for(i0 = 0; i0 < list0.length; i0++){
+        var mm0 = list0[i0]; if(!mm0 || !PCDEX[mm0.id]) continue;
+        var nm0 = PCDEX[mm0.id][0];
+        if(secMap[nm0] !== undefined) continue;
+        var ty0 = PCDEX[mm0.id][1], b0 = 0, tk0 = 0, k0, q0;
+        for(k0 = 0; k0 < ty0.length; k0++){
+          if(bt0.length){ var v0 = eff(ty0[k0], bt0); if(v0 > b0) b0 = v0; }
+          for(q0 = 0; q0 < bt0.length; q0++){ var tv0 = eff(bt0[q0], ty0[k0]); if(tv0 > tk0) tk0 = tv0; }
+        }
+        var e0 = estOf(nm0, bi0.lvMax[nm0] || mm0.level || 1, b0, tk0, bi0, rest0);
+        secMap[nm0] = e0.sec; secFMap[nm0] = e0.secF; knownMap[nm0] = e0.known ? 1 : 0;
+      }
+    }catch(e0b){}
     var dmg = outputMap();
     var dps = dpsMap();
     var out = myMons().map(function(m){
@@ -918,7 +951,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var taken = 0;
       for(var q = 0; q < bt.length; q++){ var tv = eff(bt[q], types); if(tv > taken) taken = tv; }
       var nm = PCDEX[m.id][0];
-      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0, dps: dps[nm] || 0, taken: taken};
+      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0, dps: dps[nm] || 0, taken: taken, sec: secMap[nm] || 0, secF: secFMap[nm] || 0, known: knownMap[nm] || 0};
     });
     var seen = {}, merged = [];
     for(var q = 0; q < out.length; q++){
@@ -940,7 +973,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     } else if(smd === 'dps'){
       out.sort(function(a, b){ return (b.dmg - a.dmg) || (b.mult - a.mult) || (b.level - a.level); });
     } else {
-      out.sort(function(a, b){ return (b.mult - a.mult) || (b.level - a.level); });
+      out.sort(function(a, b){
+        if((b.mult - a.mult) !== 0) return b.mult - a.mult;
+        if(a.sec && b.sec && a.sec !== b.sec) return a.sec - b.sec;
+        return (b.level - a.level);
+      });
     }
     return out;
   }
@@ -950,7 +987,119 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function orderOn(){ try{ return localStorage.getItem('pcAutoOrder') === '1'; }catch(e){ return false; } }
   function setOrderOn(v){ try{ localStorage.setItem('pcAutoOrder', v ? '1' : '0'); }catch(e){} }
   function saveGet(){ try{ return JSON.parse(localStorage.getItem('gachamon-save-v1') || '{}'); }catch(e){ return null; } }
+  // ---- 全队模拟（v1.9.1）：估算「换这只上阵还要几秒」，按预计用时排最快 ----
+  // 口径：亲眼看到的秒伤 ÷ 它自身对 Boss 的克制倍率 = 这只的「每级 ×1 基准」，
+  //       再乘别的宠对当前 Boss 的倍率，就是它上阵后大概打多快；没实测过的按同队基准 × 等级折算。
+  function basisInfo(){
+    try{
+      var dm = {};
+      try{ dm = dpsMap(); }catch(e){}
+      var list = myMons(), bt = activeBossTypes();
+      var per = {}, lvMax = {}, i, k;
+      for(i = 0; i < list.length; i++){
+        var m = list[i]; if(!m || !PCDEX[m.id]) continue;
+        var nm = PCDEX[m.id][0], lv = m.level || 1;
+        if(!lvMax[nm] || lv > lvMax[nm]) lvMax[nm] = lv;
+        if(per[nm]) continue;
+        var types = PCDEX[m.id][1], best = 0;
+        for(k = 0; k < types.length; k++){ if(bt.length){ var v = eff(types[k], bt); if(v > best) best = v; } }
+        var mul = bt.length ? (best > 0 ? best : 1) : 1;
+        var seen = dm[nm] || 0;   // 用与列表同一口径的秒伤，避免「秒伤高却更慢」的自相矛盾
+        per[nm] = { mul: mul, seen: seen };
+      }
+      var sum = 0, n = 0;
+      for(var pn in per){
+        if(!per[pn].seen) continue;
+        sum += (per[pn].seen / per[pn].mul) / (lvMax[pn] || 1); n++;
+      }
+      return {uAvg: n ? (sum / n) : 0, per: per, lvMax: lvMax, n: n};
+    }catch(e){ return {uAvg: 0, per: {}, lvMax: {}, n: 0}; }
+  }
+  // 敌方还剩多少血（绝对值估算）
+  function restHpNow(){
+    try{
+      var o = window.__pcOutput || {}, et = etaInfo();
+      if(et && et.pct > 0 && et.pct < 100 && o.total > 0){
+        var full = o.total / (1 - et.pct / 100);
+        return Math.max(0, Math.round(full * et.pct / 100));
+      }
+    }catch(e){}
+    return 0;
+  }
+  function estOf(name, lv, mult, taken, bi, restHp){
+    var seen = (bi.per[name] && bi.per[name].seen) ? bi.per[name].seen : 0;
+    var mul = mult > 0 ? mult : 1;
+    var basis = seen > 0 ? (seen / mul) : (bi.uAvg * (lv || 1));
+    var ed = basis * mul;
+    if(taken > 1) ed = ed / (1 + (taken - 1) * 0.35);   // 会被打倒，折算掉换人空转
+    var sf = (restHp > 0 && ed > 0) ? (restHp / ed) : 0;
+    return {est: Math.round(ed), sec: sf ? Math.max(1, Math.round(sf)) : 0, secF: sf, known: seen > 0};
+  }
+  function simModel(sv){
+    try{
+      var s = sv || saveGet(); if(!s) return null;
+      var team = (s.team || []).slice(); if(!team.length) return null;
+      var mons = {}; (s.mons || []).forEach(function(m){ if(m && m.uid) mons[m.uid] = m; });
+      var bt = activeBossTypes(), bi = basisInfo(), restHp = restHpNow();
+      var rows = [], i, k, q;
+      for(i = 0; i < team.length; i++){
+        var uid = team[i], m = mons[uid];
+        if(!m || !PCDEX[m.id]){ rows.push({uid: uid, name: '', mult: 0, taken: 0, lv: 1, est: 0, sec: 0, known: false}); continue; }
+        var types = PCDEX[m.id][1], best = 0, taken = 0;
+        for(k = 0; k < types.length; k++){
+          if(bt.length){ var v = eff(types[k], bt); if(v > best) best = v; }
+          for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > taken) taken = tv; }
+        }
+        var nm = PCDEX[m.id][0], lv = m.level || 1;
+        var e1 = estOf(nm, lv, best, taken, bi, restHp);
+        rows.push({uid: uid, name: nm, mult: best, taken: taken, lv: lv, est: e1.est, sec: e1.sec, secF: e1.secF, known: e1.known});
+      }
+      rows.sort(function(a, b){
+        if(a.sec && b.sec) return (a.sec - b.sec) || (b.est - a.est);
+        if(a.sec) return -1; if(b.sec) return 1;
+        return (b.est - a.est) || (b.mult - a.mult) || (b.lv - a.lv);
+      });
+      return {rows: rows, restHp: restHp, unitAvg: bi.uAvg};
+    }catch(e){ return null; }
+  }
+  function simSecOf(name){
+    try{
+      var sm = simModel(); if(!sm) return 0;
+      for(var i = 0; i < sm.rows.length; i++) if(sm.rows[i].name === name) return sm.rows[i].sec;
+    }catch(e){}
+    return 0;
+  }
+  // 全仓库（不只队伍 6 只）的「换它上阵 ≈ 几秒」，用于列表展示
+  function simSecAll(){
+    try{
+      var sm = simModel(); if(!sm) return {};
+      var bi = basisInfo(), bt = activeBossTypes(), restHp = restHpNow();
+      var out = {}, list = myMons(), i, k, q;
+      for(i = 0; i < list.length; i++){
+        var m = list[i]; if(!m || !PCDEX[m.id]) continue;
+        var nm = PCDEX[m.id][0];
+        if(out[nm] !== undefined) continue;
+        var types = PCDEX[m.id][1], best = 0, taken = 0;
+        for(k = 0; k < types.length; k++){
+          if(bt.length){ var v = eff(types[k], bt); if(v > best) best = v; }
+          for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > taken) taken = tv; }
+        }
+        var e2 = estOf(nm, bi.lvMax[nm] || m.level || 1, best, taken, bi, restHp);
+        out[nm] = e2.sec;
+      }
+      return out;
+    }catch(e){ return {}; }
+  }
   function bestOrder(sv){
+    try{
+      var sm = simModel(sv);
+      if(sm && sm.rows && sm.rows.length){
+        return sm.rows.map(function(r){
+          return {uid: r.uid, name: r.name, mult: r.mult, taken: r.taken, lv: r.lv,
+            sc: r.sec ? (100000 - r.sec) : (r.est || 0), dps: r.est || 0, dmg: r.est || 0, sec: r.sec || 0};
+        });
+      }
+    }catch(e){}
     try{
       var s = sv || saveGet(); if(!s) return null;
       var team = (s.team || []).slice();
@@ -1004,7 +1153,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on] && ts.list[ts.on].length === after.length) ts.list[ts.on] = after.slice();
       }catch(e2){}
       localStorage.setItem('gachamon-save-v1', JSON.stringify(s));
-      flash(silent ? ('已自动排阵 → ' + names[0] + '（下次打开生效）') : ('已排好 → 首席 ' + names[0] + '，下次打开 App 生效'));
+      var hs = simSecOf(names[0]);
+      flash((silent ? '已自动排阵 → ' : '已排好 → 首席 ') + names[0] + (hs ? '（≈' + hs + 's 打完）' : '') + '，下次打开 App 生效');
       return true;
     }catch(e){ flash('排阵失败'); return false; }
   }
@@ -1125,7 +1275,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         for(var ri0 = 0; ri0 < rk0.length; ri0++) if(rk0[ri0].name === cur0) curM = rk0[ri0].mult;
         if(top0.mult - curM >= 1){
           var etA = etaInfo(), fastT = 0;
-          if(etA && etA.eta && curM > 0) fastT = Math.max(1, Math.round(etA.eta * curM / top0.mult));
+          try{ fastT = (simSecAll() || {})[top0.name] || 0; }catch(e8){}
+          if(!fastT && etA && etA.eta && curM > 0) fastT = Math.max(1, Math.round(etA.eta * curM / top0.mult));
           var tail = fastT ? (' · 预计 ≈' + fastT + 's（现在 ≈' + etA.eta + 's）') : ' 会快些';
           html += '<div style="font-size:10px;margin:0 0 5px;color:#8fb3ff">☛ 换 <b style="color:#cfe0ff">' + top0.name + '</b>（×' + top0.mult + '）' + tail + '</div>';
         }
@@ -1162,7 +1313,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
       + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
       + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
-      + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead()) : '') + '</span></div>';
+      + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead() + (simSecOf(planHead()) ? ' · ≈' + simSecOf(planHead()) + 's' : '')) : '') + '</span></div>';
     if(open){
       html += '<div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px">';
       for(var i = 0; i < ORDER.length; i++){
@@ -1171,6 +1322,16 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       html += '</div>';
       var r = rank();
+      var fastName = '';
+      try{
+        var bestSec = 0, bestSec2 = 0, fastK = '';
+        for(var q4 = 0; q4 < r.length; q4++){
+          var s4 = r[q4].sec; if(!s4) continue;
+          if(!bestSec || s4 < bestSec){ bestSec = s4; fastName = r[q4].name; }
+          if(r[q4].known && (!bestSec2 || s4 < bestSec2)){ bestSec2 = s4; fastK = r[q4].name; }
+        }
+        if(fastK) fastName = fastK;
+      }catch(e9){}
       if(sm === 'type' && !bt.length){ html += '<div style="opacity:.6">还没认到 Boss，点上面的属性手动选一个</div>'; }
       else if(!r.length){ html += '<div style="opacity:.6">没读到队伍数据</div>'; }
       else{
@@ -1185,10 +1346,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           html += '<div data-n="' + m.name + '" style="cursor:pointer;display:flex;gap:4px;padding:2px 0;border-top:1px solid rgba(255,255,255,.06)">'
             + '<span style="opacity:.45;width:12px">' + (j + 1) + '</span>'
             + '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">'
-            + (j === 0 ? '<span style="color:#ffd54a">最快</span> ' : '')
+            + (fastName === m.name ? '<span style="color:#ffd54a">最快</span> ' : '')
             + (m.taken > 1 ? '<span style="color:#ff7b7b">⚠</span>' : '')
             + m.name
-            + ' <span style="opacity:.5">Lv' + m.level + (m.cnt > 1 ? ' ×' + m.cnt + '只' : '') + '</span></span>'
+            + ' <span style="opacity:.5">Lv' + m.level + (m.cnt > 1 ? ' ×' + m.cnt + '只' : '') + '</span>'
+            + (m.sec ? '<span style="color:#9fd8b0;opacity:.85;margin-left:3px">≈' + (m.secF && m.secF < 10 ? (Math.round(m.secF * 10) / 10) : m.sec) + 's</span>' : '') + '</span>'
             + '<span style="opacity:.5;min-width:34px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
             + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
             + '<span style="color:' + col + ';min-width:22px;text-align:right">×' + m.mult + '</span>'
