@@ -777,6 +777,29 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       localStorage.setItem('pcIdleLog', JSON.stringify(a));
     }catch(e){}
   }
+  function todayStr(){
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  // 今日待办（只读存档里的日期字段判断做没做，不代点）
+  function dailyTodo(){
+    try{
+      var s = JSON.parse(localStorage.getItem('gachamon-save-v1') || '{}');
+      var today = todayStr(), items = [];
+      function chk(n, done){ items.push({ n: n, done: !!done }); }
+      chk('抽奖', s.dayDraw && s.dayDraw.day === today);
+      chk('地下', s.under && s.under.day === today);
+      chk('世界', s.worldDay && s.worldDay.d === today);
+      chk('花园', String(s.fgDay || '') === today);
+      var fa = (s.feed && s.feed.at) || 0, fok = false;
+      if(fa){
+        var fd = new Date(fa);
+        fok = (fd.getFullYear() + '-' + ('0' + (fd.getMonth() + 1)).slice(-2) + '-' + ('0' + fd.getDate()).slice(-2)) === today;
+      }
+      chk('喂食', fok);
+      return items;
+    }catch(e){ return []; }
+  }
   // 挂机停了的最直接信号：页面已经好几分钟没有任何战斗动作
   function stallMin(){
     try{
@@ -1112,6 +1135,20 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       html += '<div style="font-size:10px;margin:0 0 4px;color:' + (idle0.rare ? '#ffd54a' : '#9fb0cf') + '">'
         + '⏱ 上次挂机 ' + iTxt.join(' · ') + '</div>';
     }
+    // 今日待办：只列做没做，点几下自己去清，不代点
+    try{
+      var dt0 = dailyTodo();
+      if(dt0.length){
+        var seg = '', miss = 0;
+        for(var di = 0; di < dt0.length; di++){
+          if(!dt0[di].done) miss++;
+          seg += '<span style="color:' + (dt0[di].done ? '#7f9a7f' : '#ffb454') + '">' + dt0[di].n + (dt0[di].done ? '✓' : '✗') + '</span>';
+          if(di < dt0.length - 1) seg += ' ';
+        }
+        html += '<div style="font-size:10px;margin:0 0 4px;color:#9fb0cf">今日 ' + seg
+          + (miss ? ' <span style="color:#ffb454">（还差 ' + miss + ' 项）</span>' : ' <span style="color:#7f9a7f">全清</span>') + '</div>';
+      }
+    }catch(e){}
     var unk = unknownList();
     var bi0 = bagInfo();
     var teamLine = '';
