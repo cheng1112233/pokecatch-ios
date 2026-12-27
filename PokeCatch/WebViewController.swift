@@ -1170,7 +1170,54 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return arr.slice(0, 12);
     }catch(e){ return []; }
   }
-  function raidPickerOpen(){ try{ return !!document.querySelector('#evt-pick.open'); }catch(e){ return false; } }
+  function raidPickerOpen(){
+    try{
+      var r = pickRoot();
+      if(r === document) return false;
+      return slotEls(r).length > 0;
+    }catch(e){ return false; }
+  }
+  // 找到「当前真正显示着」的选队弹窗（游戏里可能同时存在多个未销毁的弹窗实例）
+  function pickRoot(){
+    try{
+      var list = document.querySelectorAll('.evt-pick-back, #evt-pick, [role="dialog"]'), i, el, r;
+      for(i = list.length - 1; i >= 0; i--){
+        el = list[i];
+        r = el.getBoundingClientRect();
+        if(r.width < 60 || r.height < 60) continue;
+        var cs = getComputedStyle(el);
+        if(cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) continue;
+        if(el.querySelector('.evt-slot, .team-slots, #evt-pc, .pc-grid, #evt-search')) return el;
+      }
+    }catch(e){}
+    return document;
+  }
+  function slotEls(root){
+    try{ return (root || pickRoot()).querySelectorAll('.evt-slot, .team-slots .slot'); }catch(e){ return []; }
+  }
+  // 空槽 = 没有精灵图、也没有 title（游戏里已上阵的槽位 title 是那只的名字）
+  function isFreeSlot(el){
+    try{ return !el.querySelector('img') && !el.getAttribute('title'); }catch(e){ return false; }
+  }
+  function freeSlots(root){
+    try{
+      var s = slotEls(root), n = 0, i;
+      for(i = 0; i < s.length; i++){
+        if(s[i].getBoundingClientRect().width > 0 && isFreeSlot(s[i])) n++;
+      }
+      return n;
+    }catch(e){ return -1; }
+  }
+  function pcCellOf(uid, root){
+    try{
+      var r = root || pickRoot();
+      var c = r.querySelector('#evt-pc .pc-cell[data-uid="' + uid + '"], .pc-grid .pc-cell[data-uid="' + uid + '"]');
+      if(c && c.getBoundingClientRect().width > 0) return c;
+      var all = r.querySelectorAll('.pc-cell[data-uid="' + uid + '"]'), i;
+      for(i = 0; i < all.length; i++) if(all[i].getBoundingClientRect().width > 0) return all[i];
+    }catch(e){}
+    return null;
+  }
   // 游戏是 pointerdown→pointerup 才判定「点一下加/减」，单纯 click() 无效
   function tapCell(cell){
     try{
@@ -1181,37 +1228,36 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return true;
     }catch(e){ return false; }
   }
-  function freeSlots(){ try{ return document.querySelectorAll('#evt-team .evt-slot.free').length; }catch(e){ return -1; } }
   // 选队界面里按上面的顺序一只一只填进空槽（等于替你点了 6 次卡片）
   function autoFill(){
     try{
-      var wrap = document.querySelector('#evt-team') || document.querySelector('.team-slots') || document.querySelector('.evt-slots');
-      if(!wrap){ flash('先打开团体战/异色战选队界面'); return; }
-      var free0 = wrap.querySelectorAll('.evt-slot.free').length;
-      if(!free0){ flash('槽位已满 6 只，先点掉一个'); return; }
+      var root = pickRoot();
+      if(root === document || !slotEls(root).length){ flash('先打开团体战/异色战选队界面'); return; }
+      var free0 = freeSlots(root);
+      if(free0 <= 0){ flash('没检测到空槽（共 ' + slotEls(root).length + ' 个槽）'); return; }
       var picks = bestSix();
       if(!picks.length){ flash('没算出入选名单'); return; }
-      flash('⚡ 自动上阵中… 0/' + Math.min(6, free0));
+      flash('⚡ 自动上阵中… 0/' + free0);
       var done = 0, qi = 0, last = free0;
       var step = function(){
-        var leftN = freeSlots();
+        var leftN = freeSlots(root);
         if(leftN === 0){ flash('已上阵 ' + (done || 6) + ' 只（按预计打完秒数排的）'); return; }
         if(qi >= picks.length){ flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
         var p = picks[qi++];
-        var box = document.querySelector('#evt-search');
+        var box = root.querySelector('#evt-search, input[type="search"]');
         if(box){ box.value = p.name; box.dispatchEvent(new Event('input', {bubbles:true})); }
         setTimeout(function(){
           var tryClick = function(retry){
-            var cell = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
+            var cell = pcCellOf(p.uid, root);
             if(!cell){ if(!retry) setTimeout(function(){ tryClick(1); }, 420); else setTimeout(step, 300); return; }
             tapCell(cell);
             setTimeout(function(){
-              var now = freeSlots();
-              if(now < last){ done++; last = now; flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 260); }
-              else if(now > last){ // 点到了已在队里的那只 → 反而把人移出来了，补点回去（DOM 会重建，重新取卡）
-                var c3 = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
+              var now = freeSlots(root);
+              if(now < last){ done++; last = now; flash('⚡ 自动上阵 ' + done + '/' + (done + now)); setTimeout(step, 260); }
+              else if(now > last){ // 点到已在队里的那只 = 被移出，补点回去
+                var c3 = pcCellOf(p.uid, root);
                 if(c3) tapCell(c3);
-                setTimeout(function(){ if(freeSlots() < last){ done++; last = freeSlots(); } flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 260); }, 320);
+                setTimeout(function(){ if(freeSlots(root) < last){ done++; last = freeSlots(root); } setTimeout(step, 260); }, 320);
               } else { setTimeout(step, 260); }
             }, 360);
           };
@@ -1221,6 +1267,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       step();
     }catch(e){ flash('自动上阵失败'); }
   }
+
   function bestOrder(sv){
     try{
       var sm = simModel(sv);
@@ -1443,7 +1490,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '<span data-s="sdps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'sdps' ? '#4a7dff' : '#26304a') + '">按秒伤</span></div>';
     html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
       + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
-      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span>' : '')
+      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span><span style="opacity:.55;font-size:9px">空' + freeSlots() + '</span>' : '')
       + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
       + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead() + (simSecOf(planHead()) ? ' · ≈' + simSecOf(planHead()) + 's' : '')) : '') + '</span></div>';
     if(open){
