@@ -1114,42 +1114,55 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         if(a.sec && c.sec && a.sec !== c.sec) return a.sec - c.sec;
         return (c.est - a.est) || (c.mult - a.mult);
       });
-      return arr.slice(0, 6);
+      return arr.slice(0, 12);
     }catch(e){ return []; }
   }
-  function raidPickerOpen(){ try{ return !!document.querySelector('.evt-slots') && !!document.querySelector('#evt-pc'); }catch(e){ return false; } }
+  function raidPickerOpen(){ try{ return !!document.querySelector('#evt-pick.open'); }catch(e){ return false; } }
+  // 游戏是 pointerdown→pointerup 才判定「点一下加/减」，单纯 click() 无效
+  function tapCell(cell){
+    try{
+      var r = cell.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      var base = {bubbles:true, cancelable:true, clientX:x, clientY:y, pointerId:99, pointerType:'mouse', isPrimary:true, button:0};
+      cell.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {buttons:1})));
+      document.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {buttons:0})));
+      return true;
+    }catch(e){ return false; }
+  }
+  function freeSlots(){ try{ return document.querySelectorAll('#evt-team .evt-slot.free').length; }catch(e){ return -1; } }
   // 选队界面里按上面的顺序一只一只填进空槽（等于替你点了 6 次卡片）
   function autoFill(){
     try{
-      var wrap = document.querySelector('.evt-slots');
+      var wrap = document.querySelector('#evt-team') || document.querySelector('.team-slots') || document.querySelector('.evt-slots');
       if(!wrap){ flash('先打开团体战/异色战选队界面'); return; }
       var free0 = wrap.querySelectorAll('.evt-slot.free').length;
       if(!free0){ flash('槽位已满 6 只，先点掉一个'); return; }
       var picks = bestSix();
       if(!picks.length){ flash('没算出入选名单'); return; }
       flash('⚡ 自动上阵中… 0/' + Math.min(6, free0));
-      var done = 0, qi = 0;
+      var done = 0, qi = 0, last = free0;
       var step = function(){
-        var leftN = document.querySelectorAll('.evt-slots .evt-slot.free').length;
-        if(!leftN){ flash('已上阵 6 只（按预计打完秒数排的）'); return; }
+        var leftN = freeSlots();
+        if(leftN === 0){ flash('已上阵 ' + (done || 6) + ' 只（按预计打完秒数排的）'); return; }
         if(qi >= picks.length){ flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
         var p = picks[qi++];
         var box = document.querySelector('#evt-search');
         if(box){ box.value = p.name; box.dispatchEvent(new Event('input', {bubbles:true})); }
         setTimeout(function(){
-          var cell = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
-          if(!cell){
-            // 列表还没渲染出来时再等一轮，绝不乱点别的宝可梦
+          var tryClick = function(retry){
+            var cell = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
+            if(!cell){ if(!retry) setTimeout(function(){ tryClick(1); }, 420); else setTimeout(step, 300); return; }
+            tapCell(cell);
             setTimeout(function(){
-              var c2 = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
-              if(c2){ c2.click(); done++; flash('⚡ 自动上阵 ' + done + '/6'); }
-              setTimeout(step, 320);
-            }, 420);
-            return;
-          }
-          cell.click(); done++;
-          flash('⚡ 自动上阵 ' + done + '/6');
-          setTimeout(step, 320);
+              var now = freeSlots();
+              if(now < last){ done++; last = now; flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 260); }
+              else if(now > last){ // 点到了已在队里的那只 → 反而把人移出来了，补点回去（DOM 会重建，重新取卡）
+                var c3 = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
+                if(c3) tapCell(c3);
+                setTimeout(function(){ if(freeSlots() < last){ done++; last = freeSlots(); } flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 260); }, 320);
+              } else { setTimeout(step, 260); }
+            }, 360);
+          };
+          tryClick(0);
         }, 240);
       };
       step();
