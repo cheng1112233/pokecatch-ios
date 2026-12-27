@@ -500,6 +500,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   }
   function setBossTypes(a){ try{ localStorage.setItem('pcAssistBoss', JSON.stringify(a)); }catch(e){} }
   // ---- Boss 自动识别（只读页面文字，不改游戏） ----
+  // 英文名 -> 图鉴编号：界面切英文（或日志是英文）时也能认出 Boss、对回中文名
+  var PCEN = {"1":"Bulbasaur","2":"Ivysaur","3":"Venusaur","4":"Charmander","5":"Charmeleon","6":"Charizard","7":"Squirtle","8":"Wartortle","9":"Blastoise","10":"Caterpie","11":"Metapod","12":"Butterfree","13":"Weedle","14":"Kakuna","15":"Beedrill","16":"Pidgey","17":"Pidgeotto","18":"Pidgeot","19":"Rattata","20":"Raticate","21":"Spearow","22":"Fearow","23":"Ekans","24":"Arbok","25":"Pikachu","26":"Raichu","27":"Sandshrew","28":"Sandslash","29":"Nidoran♀","30":"Nidorina","31":"Nidoqueen","32":"Nidoran♂","33":"Nidorino","34":"Nidoking","35":"Clefairy","36":"Clefable","37":"Vulpix","38":"Ninetales","39":"Jigglypuff","40":"Wigglytuff","41":"Zubat","42":"Golbat","43":"Oddish","44":"Gloom","45":"Vileplume","46":"Paras","47":"Parasect","48":"Venonat","49":"Venomoth","50":"Diglett","51":"Dugtrio","52":"Meowth","53":"Persian","54":"Psyduck","55":"Golduck","56":"Mankey","57":"Primeape","58":"Growlithe","59":"Arcanine","60":"Poliwag","61":"Poliwhirl","62":"Poliwrath","63":"Abra","64":"Kadabra","65":"Alakazam","66":"Machop","67":"Machoke","68":"Machamp","69":"Bellsprout","70":"Weepinbell","71":"Victreebel","72":"Tentacool","73":"Tentacruel","74":"Geodude","75":"Graveler","76":"Golem","77":"Ponyta","78":"Rapidash","79":"Slowpoke","80":"Slowbro","81":"Magnemite","82":"Magneton","83":"Farfetch’d","84":"Doduo","85":"Dodrio","86":"Seel","87":"Dewgong","88":"Grimer","89":"Muk","90":"Shellder","91":"Cloyster","92":"Gastly","93":"Haunter","94":"Gengar","95":"Onix","96":"Drowzee","97":"Hypno","98":"Krabby","99":"Kingler","100":"Voltorb","101":"Electrode","102":"Exeggcute","103":"Exeggutor","104":"Cubone","105":"Marowak","106":"Hitmonlee","107":"Hitmonchan","108":"Lickitung","109":"Koffing","110":"Weezing","111":"Rhyhorn","112":"Rhydon","113":"Chansey","114":"Tangela","115":"Kangaskhan","116":"Horsea","117":"Seadra","118":"Goldeen","119":"Seaking","120":"Staryu","121":"Starmie","122":"Mr. Mime","123":"Scyther","124":"Jynx","125":"Electabuzz","126":"Magmar","127":"Pinsir","128":"Tauros","129":"Magikarp","130":"Gyarados","131":"Lapras","132":"Ditto","133":"Eevee","134":"Vaporeon","135":"Jolteon","136":"Flareon","137":"Porygon","138":"Omanyte","139":"Omastar","140":"Kabuto","141":"Kabutops","142":"Aerodactyl","143":"Snorlax","144":"Articuno","145":"Zapdos","146":"Moltres","147":"Dratini","148":"Dragonair","149":"Dragonite","150":"Mewtwo","151":"Mew","152":"Chikorita","153":"Bayleef","154":"Meganium","155":"Cyndaquil","156":"Quilava","157":"Typhlosion","158":"Totodile","159":"Croconaw","160":"Feraligatr","161":"Sentret","162":"Furret","163":"Hoothoot","164":"Noctowl","165":"Ledyba","166":"Ledian","167":"Spinarak","168":"Ariados","169":"Crobat","170":"Chinchou","171":"Lanturn","172":"Pichu","173":"Cleffa","174":"Igglybuff","175":"Togepi","176":"Togetic","177":"Natu","178":"Xatu","179":"Mareep","180":"Flaaffy","181":"Ampharos","182":"Bellossom","183":"Marill","184":"Azumarill","185":"Sudowoodo","186":"Politoed","187":"Hoppip","188":"Skiploom","189":"Jumpluff","190":"Aipom","191":"Sunkern","192":"Sunflora","193":"Yanma","194":"Wooper","195":"Quagsire","196":"Espeon","197":"Umbreon","198":"Murkrow","199":"Slowking","200":"Misdreavus","201":"Unown","202":"Wobbuffet","203":"Girafarig","204":"Pineco","205":"Forretress","206":"Dunsparce","207":"Gligar","208":"Steelix","209":"Snubbull","210":"Granbull","211":"Qwilfish","212":"Scizor","213":"Shuckle","214":"Heracross","215":"Sneasel","216":"Teddiursa","217":"Ursaring","218":"Slugma","219":"Magcargo","220":"Swinub","221":"Piloswine","222":"Corsola","223":"Remoraid","224":"Octillery","225":"Delibird","226":"Mantine","227":"Skarmory","228":"Houndour","229":"Houndoom","230":"Kingdra","231":"Phanpy","232":"Donphan","233":"Porygon2","234":"Stantler","235":"Smeargle","236":"Tyrogue","237":"Hitmontop","238":"Smoochum","239":"Elekid","240":"Magby","241":"Miltank","242":"Blissey","243":"Raikou","244":"Entei","245":"Suicune","246":"Larvitar","247":"Pupitar","248":"Tyranitar","249":"Lugia","250":"Ho-Oh","251":"Celebi","252":"Treecko","253":"Grovyle","254":"Sceptile","255":"Torchic","256":"Combusken","257":"Blaziken","258":"Mudkip","259":"Marshtomp","260":"Swampert","261":"Poochyena","262":"Mightyena","263":"Zigzagoon","264":"Linoone","265":"Wurmple","266":"Silcoon","267":"Beautifly","268":"Cascoon","269":"Dustox","270":"Lotad","271":"Lombre","272":"Ludicolo","273":"Seedot","274":"Nuzleaf","275":"Shiftry","276":"Taillow","277":"Swellow","278":"Wingull","279":"Pelipper","280":"Ralts","281":"Kirlia","282":"Gardevoir","283":"Surskit","284":"Masquerain","285":"Shroomish","286":"Breloom","287":"Slakoth","288":"Vigoroth","289":"Slaking","290":"Nincada","291":"Ninjask","292":"Shedinja","293":"Whismur","294":"Loudred","295":"Exploud","296":"Makuhita","297":"Hariyama","298":"Azurill","299":"Nosepass","300":"Skitty","301":"Delcatty","302":"Sableye","303":"Mawile","304":"Aron","305":"Lairon","306":"Aggron","307":"Meditite","308":"Medicham","309":"Electrike","310":"Manectric","311":"Plusle","312":"Minun","313":"Volbeat","314":"Illumise","315":"Roselia","316":"Gulpin","317":"Swalot","318":"Carvanha","319":"Sharpedo","320":"Wailmer","321":"Wailord","322":"Numel","323":"Camerupt","324":"Torkoal","325":"Spoink","326":"Grumpig","327":"Spinda","328":"Trapinch","329":"Vibrava","330":"Flygon","331":"Cacnea","332":"Cacturne","333":"Swablu","334":"Altaria","335":"Zangoose","336":"Seviper","337":"Lunatone","338":"Solrock","339":"Barboach","340":"Whiscash","341":"Corphish","342":"Crawdaunt","343":"Baltoy","344":"Claydol","345":"Lileep","346":"Cradily","347":"Anorith","348":"Armaldo","349":"Feebas","350":"Milotic","351":"Castform","352":"Kecleon","353":"Shuppet","354":"Banette","355":"Duskull","356":"Dusclops","357":"Tropius","358":"Chimecho","359":"Absol","360":"Wynaut","361":"Snorunt","362":"Glalie","363":"Spheal","364":"Sealeo","365":"Walrein","366":"Clamperl","367":"Huntail","368":"Gorebyss","369":"Relicanth","370":"Luvdisc","371":"Bagon","372":"Shelgon","373":"Salamence","374":"Beldum","375":"Metang","376":"Metagross","377":"Regirock","378":"Regice","379":"Registeel","380":"Latias","381":"Latios","382":"Kyogre","383":"Groudon","384":"Rayquaza","385":"Jirachi","386":"Deoxys","387":"Turtwig","388":"Grotle","389":"Torterra","390":"Chimchar","391":"Monferno","392":"Infernape","393":"Piplup","394":"Prinplup","395":"Empoleon","396":"Starly","397":"Staravia","398":"Staraptor","399":"Bidoof","400":"Bibarel","401":"Kricketot","402":"Kricketune","403":"Shinx","404":"Luxio","405":"Luxray","406":"Budew","407":"Roserade","408":"Cranidos","409":"Rampardos","410":"Shieldon","411":"Bastiodon","412":"Burmy","413":"Wormadam","414":"Mothim","415":"Combee","416":"Vespiquen","417":"Pachirisu","418":"Buizel","419":"Floatzel","420":"Cherubi","421":"Cherrim","422":"Shellos","423":"Gastrodon","424":"Ambipom","425":"Drifloon","426":"Drifblim","427":"Buneary","428":"Lopunny","429":"Mismagius","430":"Honchkrow","431":"Glameow","432":"Purugly","433":"Chingling","434":"Stunky","435":"Skuntank","436":"Bronzor","437":"Bronzong","438":"Bonsly","439":"Mime Jr.","440":"Happiny","441":"Chatot","442":"Spiritomb","443":"Gible","444":"Gabite","445":"Garchomp","446":"Munchlax","447":"Riolu","448":"Lucario","449":"Hippopotas","450":"Hippowdon","451":"Skorupi","452":"Drapion","453":"Croagunk","454":"Toxicroak","455":"Carnivine","456":"Finneon","457":"Lumineon","458":"Mantyke","459":"Snover","460":"Abomasnow","461":"Weavile","462":"Magnezone","463":"Lickilicky","464":"Rhyperior","465":"Tangrowth","466":"Electivire","467":"Magmortar","468":"Togekiss","469":"Yanmega","470":"Leafeon","471":"Glaceon","472":"Gliscor","473":"Mamoswine","474":"Porygon-Z","475":"Gallade","476":"Probopass","477":"Dusknoir","478":"Froslass","479":"Rotom","480":"Uxie","481":"Mesprit","482":"Azelf","483":"Dialga","484":"Palkia","485":"Heatran","486":"Regigigas","487":"Giratina","488":"Cresselia","489":"Phione","490":"Manaphy","491":"Darkrai","492":"Shaymin","493":"Arceus","494":"Victini","495":"Snivy","496":"Servine","497":"Serperior","498":"Tepig","499":"Pignite","500":"Emboar","501":"Oshawott","502":"Dewott","503":"Samurott","504":"Patrat","505":"Watchog","506":"Lillipup","507":"Herdier","508":"Stoutland","509":"Purrloin","510":"Liepard","511":"Pansage","512":"Simisage","513":"Pansear","514":"Simisear","515":"Panpour","516":"Simipour","517":"Munna","518":"Musharna","519":"Pidove","520":"Tranquill","521":"Unfezant","522":"Blitzle","523":"Zebstrika","524":"Roggenrola","525":"Boldore","526":"Gigalith","527":"Woobat","528":"Swoobat","529":"Drilbur","530":"Excadrill","531":"Audino","532":"Timburr","533":"Gurdurr","534":"Conkeldurr","535":"Tympole","536":"Palpitoad","537":"Seismitoad","538":"Throh","539":"Sawk","540":"Sewaddle","541":"Swadloon","542":"Leavanny","543":"Venipede","544":"Whirlipede","545":"Scolipede","546":"Cottonee","547":"Whimsicott","548":"Petilil","549":"Lilligant","550":"Basculin","551":"Sandile","552":"Krokorok","553":"Krookodile","554":"Darumaka","555":"Darmanitan","556":"Maractus","557":"Dwebble","558":"Crustle","559":"Scraggy","560":"Scrafty","561":"Sigilyph","562":"Yamask","563":"Cofagrigus","564":"Tirtouga","565":"Carracosta","566":"Archen","567":"Archeops","568":"Trubbish","569":"Garbodor","570":"Zorua","571":"Zoroark","572":"Minccino","573":"Cinccino","574":"Gothita","575":"Gothorita","576":"Gothitelle","577":"Solosis","578":"Duosion","579":"Reuniclus","580":"Ducklett","581":"Swanna","582":"Vanillite","583":"Vanillish","584":"Vanilluxe","585":"Deerling","586":"Sawsbuck","587":"Emolga","588":"Karrablast","589":"Escavalier","590":"Foongus","591":"Amoonguss","592":"Frillish","593":"Jellicent","594":"Alomomola","595":"Joltik","596":"Galvantula","597":"Ferroseed","598":"Ferrothorn","599":"Klink","600":"Klang","601":"Klinklang","602":"Tynamo","603":"Eelektrik","604":"Eelektross","605":"Elgyem","606":"Beheeyem","607":"Litwick","608":"Lampent","609":"Chandelure","610":"Axew","611":"Fraxure","612":"Haxorus","613":"Cubchoo","614":"Beartic","615":"Cryogonal","616":"Shelmet","617":"Accelgor","618":"Stunfisk","619":"Mienfoo","620":"Mienshao","621":"Druddigon","622":"Golett","623":"Golurk","624":"Pawniard","625":"Bisharp","626":"Bouffalant","627":"Rufflet","628":"Braviary","629":"Vullaby","630":"Mandibuzz","631":"Heatmor","632":"Durant","633":"Deino","634":"Zweilous","635":"Hydreigon","636":"Larvesta","637":"Volcarona","638":"Cobalion","639":"Terrakion","640":"Virizion","641":"Tornadus","642":"Thundurus","643":"Reshiram","644":"Zekrom","645":"Landorus","646":"Kyurem","647":"Keldeo","648":"Meloetta","649":"Genesect","650":"Chespin","651":"Quilladin","652":"Chesnaught","653":"Fennekin","654":"Braixen","655":"Delphox","656":"Froakie","657":"Frogadier","658":"Greninja","659":"Bunnelby","660":"Diggersby","661":"Fletchling","662":"Fletchinder","663":"Talonflame","664":"Scatterbug","665":"Spewpa","666":"Vivillon","667":"Litleo","668":"Pyroar","669":"Flabébé","670":"Floette","671":"Florges","672":"Skiddo","673":"Gogoat","674":"Pancham","675":"Pangoro","676":"Furfrou","677":"Espurr","678":"Meowstic","679":"Honedge","680":"Doublade","681":"Aegislash","682":"Spritzee","683":"Aromatisse","684":"Swirlix","685":"Slurpuff","686":"Inkay","687":"Malamar","688":"Binacle","689":"Barbaracle","690":"Skrelp","691":"Dragalge","692":"Clauncher","693":"Clawitzer","694":"Helioptile","695":"Heliolisk","696":"Tyrunt","697":"Tyrantrum","698":"Amaura","699":"Aurorus","700":"Sylveon","701":"Hawlucha","702":"Dedenne","703":"Carbink","704":"Goomy","705":"Sliggoo","706":"Goodra","707":"Klefki","708":"Phantump","709":"Trevenant","710":"Pumpkaboo","711":"Gourgeist","712":"Bergmite","713":"Avalugg","714":"Noibat","715":"Noivern","716":"Xerneas","717":"Yveltal","718":"Zygarde","719":"Diancie","720":"Hoopa","721":"Volcanion"};
   var NAME2ID = {}, NAMEARR = [];
   // 名字规范化：全角转半角、去掉各个版本的间隔点（· ・ •）和空白，
   // 否则「多边兽２型 / 多边兽2型」「卡璞·鸣鸣 / 卡璞・鸣鸣」会对不上
@@ -518,6 +520,18 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var nm = PCDEX[k][0];
       if(nm && !NAME2ID[nm]){ NAME2ID[nm] = k; NAMEARR.push({ n: nm, k: nk(nm) }); }
     }
+    // 英文别名：英文界面下卡片/日志都是英文名，用别名对回中文名和属性
+    var al = {};
+    for(var eid in PCEN){
+      if(!Object.prototype.hasOwnProperty.call(PCEN, eid)) continue;
+      var cn2 = PCDEX[eid] ? PCDEX[eid][0] : '';
+      var en2 = PCEN[eid];
+      if(!cn2 || !en2) continue;
+      var ek2 = nk(en2);
+      if(ek2 && !NAME2ID[en2]){ NAME2ID[en2] = eid; NAMEARR.push({ n: cn2, k: ek2 }); }
+      if(ek2) al[ek2] = cn2;
+    }
+    try{ window.__pcAlias = al; }catch(e){}
     NAMEARR.sort(function(a, b){ return b.k.length - a.k.length; });
   })();
   function matchName(txt){
@@ -533,12 +547,39 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     try{ var e = document.querySelector(sel); if(!e) return ''; return String(e.innerText || e.textContent || '').replace(/\s+/g, ''); }catch(e){ return ''; }
   }
   var bossNow = null, bossTextCache = '', bossNameCache = '', bossUnknown = false;
+  // 最可靠：敌方小图路径里带图鉴编号（assets/pokemon/art/shiny/647.gif），和界面语言无关
+  function idFromEnemy(){
+    try{
+      var e = document.querySelector('#enemy-slot .enemy:not(.fxclone)');
+      if(!e) return 0;
+      var img = e.querySelector('img');
+      if(!img) return 0;
+      var src = String(img.getAttribute('src') || '');
+      var m = src.match(/\/art\/[^\/]+\/(\d{1,4})\./);
+      if(m && PCDEX[parseInt(m[1], 10)]) return parseInt(m[1], 10);
+      var d = parseInt(img.getAttribute('data-id') || '0', 10);
+      if(d && PCDEX[d]) return d;
+      return 0;
+    }catch(e){ return 0; }
+  }
+  // 真实页面里 #enemy-slot 只有等级牌，Boss 名字在下方信息卡 .adv-side（「传说区域 · 奇楠市 / 胡帕 / Lv.100」）
+  function nameFromSide(){
+    try{
+      var e = document.querySelector('.adv-side');
+      if(!e) return '';
+      var t = String(e.innerText || e.textContent || '')
+        .replace(/Lv\.?\s*\d+/gi, '').replace(/[▾▼]/g, '');
+      return matchName(t);
+    }catch(e){ return ''; }
+  }
   var bossLast = null, bossLastAt = 0, lastTouch = 0;
   function detectBoss(){
     try{
       var t1 = txtOf('#enemy-slot');
-      var nm = '';
-      if(t1 === bossTextCache){ nm = bossNameCache; }
+      var eid = idFromEnemy();
+      var nm = eid && PCDEX[eid] ? PCDEX[eid][0] : nameFromSide();
+      if(nm){ bossTextCache = t1; bossNameCache = nm; }
+      else if(t1 === bossTextCache){ nm = bossNameCache; }
       else{
         nm = matchName(t1);
         if(!nm){
@@ -576,6 +617,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(!m) return;
       var nm = m[0];
       if(NAME2ID[nm]) return;
+      // 战斗日志里的状态/提示词不是宝可梦名，别记成「未收录 Boss」
+      if(/^(睡眠|睡着|中毒|麻痹|烧伤|灼伤|冰冻|冻结|混乱|害怕|畏缩|回复|醒|昏|倒下|击倒|逃走|出现|动作|招式)/.test(nm)) return;
+      if(nm.length < 2) return;
       var a = unknownList();
       if(a.indexOf(nm) < 0){
         a.unshift(nm);
@@ -691,6 +735,16 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){ return 'type'; }
   }
   function setSortMode(v){ try{ localStorage.setItem('pcAssistSort', v); }catch(e){} }
+  // 当前在场的那只（左侧队伍栏 active 行）
+  function activeName(){
+    try{
+      var r = document.querySelector('#team-rail .tr-row.active');
+      if(!r) return '';
+      var uid = r.getAttribute('data-uid') || '', id = UID2ID[uid];
+      if(id && PCDEX[id]) return PCDEX[id][0];
+      return String(r.getAttribute('title') || '').split('—')[0].trim();
+    }catch(e){ return ''; }
+  }
   function rank(){
     var bt = activeBossTypes();
     var dmg = outputMap();
@@ -760,9 +814,19 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         bars += '</span>';
       }
       var tag = (bossNow && bossNow.name) ? bossNow.name : '';
+      var et2 = etaInfo();
+      var info = '';
+      if(et2){
+        var c2 = et2.pct <= 30 ? '#ff8a8a' : (et2.pct <= 60 ? '#ffd54a' : '#9fd8b0');
+        info = '<span style="font-size:10px;font-weight:700;color:' + c2 + '">'
+          + (et2.pct <= 0 ? '击倒' : (et2.eta ? '≈' + et2.eta + 's' : et2.pct + '%')) + '</span>';
+      } else if(tag){
+        info = '<span style="font-size:10px;color:#8fb3ff;max-width:58px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + tag + '</span>';
+      } else {
+        info = '<span style="font-weight:700;font-size:10px">助手</span>';
+      }
       var html2 = '<div data-h="1" style="display:flex;align-items:center;gap:5px;height:20px;min-width:' + (bars ? '96px' : '70px') + ';justify-content:space-between">'
-        + bars
-        + (tag ? '<span style="font-size:10px;color:#8fb3ff;max-width:58px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + tag + '</span>' : '<span style="font-weight:700;font-size:10px">助手</span>')
+        + bars + info
         + '<span style="font-size:11px;color:#6f83a8">›</span></div>';
       if(html2 !== lastHtml){ el.innerHTML = html2; lastHtml = html2; }
       return;
@@ -776,7 +840,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       html += '<div style="display:flex;gap:3px;margin:0 0 5px">';
       for(var qi = 0; qi < hpf.length; qi++){
         var h1 = hpf[qi], p1 = Math.max(0, Math.min(100, h1.pct));
-        var nm1 = h1.name.length > 3 ? h1.name.slice(0, 3) : h1.name;
+        var nm1 = h1.name.length > 4 ? h1.name.slice(0, 4) : h1.name;
         html += '<div style="flex:1;min-width:0;text-align:center">'
           + '<div style="font-size:8px;line-height:1.2;opacity:' + (h1.ko ? '.4' : '.78') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (h1.ko ? '倒' : nm1) + '</div>'
           + '<div style="height:3px;margin-top:1px;background:#222c42;border-radius:2px;overflow:hidden"><i style="display:block;height:3px;width:' + p1 + '%;background:' + hpColor(p1) + '"></i></div></div>';
@@ -792,6 +856,17 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b> · <span style="opacity:.7">' + eta.dps + '/s</span></span>'
         + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.pct <= 0 ? '已击倒' : (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…')) + '</span></div>';
     }
+    // 一句话建议：只有在队里有明显更克制的、且当前那只差两个倍率档时才提示
+    try{
+      var rk0 = rank(), top0 = rk0.length ? rk0[0] : null, cur0 = activeName();
+      if(top0 && top0.mult >= 2 && cur0 && cur0 !== top0.name){
+        var curM = 0;
+        for(var ri0 = 0; ri0 < rk0.length; ri0++) if(rk0[ri0].name === cur0) curM = rk0[ri0].mult;
+        if(top0.mult - curM >= 1){
+          html += '<div style="font-size:10px;margin:0 0 5px;color:#8fb3ff">☛ 换 <b style="color:#cfe0ff">' + top0.name + '</b>（×' + top0.mult + '）会快些</div>';
+        }
+      }
+    }catch(e){}
     var bLine = '';
     if(bossNow && bossNow.name){
       var tcn = [];
@@ -903,7 +978,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function build(){
     el = document.createElement('div');
     el.id = 'pc-assist';
-    el.style.cssText = 'position:fixed;z-index:2147483001;width:216px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.94);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none';
+    el.style.cssText = 'position:fixed;z-index:2147483001;width:216px;font:11px/1.4 -apple-system,"PingFang SC",sans-serif;color:#e8eefc;background:rgba(14,20,34,.86);border:1px solid #3b4a6b;border-radius:10px;padding:6px 7px;box-shadow:0 6px 18px rgba(0,0,0,.45);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none';
     var pos = savedPos();
     if (pos) {
       el.style.left = Math.max(0, Math.min(pos.l, innerWidth - 205)) + 'px';
@@ -1041,6 +1116,10 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     // 队伍弹窗打开 -> 完整面板（顺手重置手动展开标记）；战斗中/平时 -> 迷你胶囊
     if(picker){ curMode = 'full'; manualFull = false; }
     else if(!manualFull) curMode = 'mini';
+    else if(manualFull && !expandName && !dragOn && (Date.now() - lastTouch) > 15000){
+      // 手点开的完整面板：15 秒没碰就自动收回，避免一直挡着战斗画面
+      manualFull = false; curMode = 'mini'; lastHtml = '';
+    }
     if(!el || !el.isConnected) build();
     el.style.display = '';
     // 手指刚按下面板时先别重写 innerHTML，否则点击会落空
@@ -1853,6 +1932,15 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if (!n) return '';
           var t = String(n).replace(/\s+/g, '').replace(/^野生的|^对手的|^敌方的/g, '').replace(/Lv\d+/gi, '').replace(/等级\d+/g, '');
           if (!t) return '';
+          // 英文界面：先把 "Chesnaught" 这类英文名换成中文名，才能和队伍名单对上
+          var al = window.__pcAlias;
+          if (al) {
+            var t2 = String(n).replace(/\s+/g, '').replace(/^野生的|^对手的|^敌方的/i, '');
+            if (al[t2]) return al[t2];
+            var bk = '';
+            for (var ak in al) { if (ak && t2.indexOf(ak) >= 0 && ak.length > bk.length) bk = ak; }
+            if (bk) return al[bk];
+          }
           var known = window.__pcKnown;
           if (known && known.length) {
             for (var i = 0; i < known.length; i++) if (known[i] === t) return t;
@@ -1904,7 +1992,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             resetDpsWindow();
             return;
           }
-          if (/野生的|野生|对手的|敌方|敌人|sauvage|ennemi/i.test(txt)) return;
+          if (/野生的|野生|对手的|敌方|敌人|sauvage|ennemi|\bwild\b|\bfoe\b/i.test(txt)) return;
           var attacker = '';
           var moveName = '';
           // 招式名是这句里最后一段加粗（有的版本会把宝可梦名字也加粗）
@@ -1914,12 +2002,12 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             var lastAt = html.lastIndexOf(lastBold);
             moveName = stripTags(lastBold).trim();
             var head = stripTags(html.slice(0, lastAt < 0 ? 0 : lastAt)).trim();
-            var hm = head.match(/^(.{1,28}?)\s*(?:使出了|使用了|utilise)\s*$/);
+            var hm = head.match(/^(.{1,28}?)\s*(?:使出了|使用了|utilise|used)\s*$/i);
             if (hm) attacker = hm[1].trim();
-            else attacker = head.replace(/(使出了|使用了|utilise)/g, '').trim();
+            else attacker = head.replace(/(使出了|使用了|utilise|\bused\b)/gi, '').trim();
           }
           if (!attacker || !moveName) {
-            var fm = txt.match(/^\s*(.{1,28}?)\s*(?:使出了|使用了|utilise)\s*(.{1,40}?)\s*[！!]/);
+            var fm = txt.match(/^\s*(.{1,28}?)\s*(?:使出了|使用了|utilise|used)\s*(.{1,40}?)\s*[！!]/i);
             if (fm) {
               if (!attacker) attacker = fm[1].trim();
               if (!moveName) moveName = fm[2].trim();
