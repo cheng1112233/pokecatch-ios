@@ -1005,6 +1005,15 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     if(sm0 >= 5){
       html += '<div style="font-size:10px;margin:0 0 5px;color:#ff8a8a;font-weight:700">⚠ 已 ' + sm0 + ' 分钟没动作，挂机可能停了</div>';
     }
+    // 本段收获（自打开 App 起累计）：免看动画直接知道打了多少、转了多少经验
+    try{
+      var hv0 = window.__pcHarvest;
+      if(hv0 && (hv0.battles || hv0.kills || hv0.exp)){
+        var expT = hv0.exp >= 10000 ? (Math.round(hv0.exp / 1000) / 10) + '万' : String(hv0.exp || 0);
+        html += '<div style="font-size:10px;margin:0 0 5px;color:#9fb0cf">'
+          + '本段 ' + hv0.battles + ' 场 · 击倒 ' + hv0.kills + ' · 经验 +' + expT + '</div>';
+      }
+    }catch(e){}
     var bLine = '';
     if(bossNow && bossNow.name){
       var tcn = [];
@@ -2139,6 +2148,16 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         try {
           if (html == null) return;
           try { window.__pcLastAct = Date.now(); } catch (e0) {}
+          // 收获流水：开战数、击倒数、重复宠转的经验（挂机时不用盯着动画看结果）
+          try {
+            var hv = window.__pcHarvest;
+            if (!hv) { hv = { battles: 0, kills: 0, exp: 0 }; window.__pcHarvest = hv; }
+            var t0 = stripTags(html);
+            var me = t0.match(/([\d,]{2,})\s*(?:EXP|经验)/i);
+            if (me) { var ev = parseInt(me[1].replace(/,/g, ''), 10); if (ev > 0) hv.exp += ev; }
+            if (/wants to battle|appeared|想要对战|出现了/i.test(t0)) hv.battles++;
+            if (/fainted|倒下了/i.test(t0)) hv.kills++;
+          } catch (e1) {}
           html = String(html);
           if (html === lastBattleLogHtml) return;
           lastBattleLogHtml = html;
