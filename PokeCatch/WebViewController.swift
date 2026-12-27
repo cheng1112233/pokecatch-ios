@@ -1106,8 +1106,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     var unk = unknownList();
     var bi0 = bagInfo();
     var teamLine = '';
+    // 球是无限的，那串 ×621/×4,048 是消耗品数量，别当球报给用户
     if(bi0){
-      teamLine = '队 ' + bi0.team + '/6' + (bi0.ball ? ' · 球 ' + bi0.ball : '');
+      teamLine = '队 ' + bi0.team + '/6';
     }
     html += '<div style="margin-top:4px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07);font-size:9px;opacity:.45;display:flex;justify-content:space-between;gap:4px">'
       + (teamLine ? '<span style="color:' + (bi0.team < 6 ? '#ffb454' : '#9fb0cf') + ';opacity:1">' + teamLine + '</span>' : '')
