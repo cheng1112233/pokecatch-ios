@@ -533,6 +533,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     try{ var e = document.querySelector(sel); if(!e) return ''; return String(e.innerText || e.textContent || '').replace(/\s+/g, ''); }catch(e){ return ''; }
   }
   var bossNow = null, bossTextCache = '', bossNameCache = '', bossUnknown = false;
+  var bossLast = null, bossLastAt = 0, lastTouch = 0;
   function detectBoss(){
     try{
       var t1 = txtOf('#enemy-slot');
@@ -553,10 +554,14 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         // 敌方区域有内容却认不出名字 -> 多半是游戏更新加了新宝可梦，内置图鉴过期
         bossUnknown = (t1 && t1.length > 3);
         if(bossUnknown) noteUnknown(t1);
+        // 认不到就沿用上一次识别结果（2 分钟内）：开队伍弹窗时敌方区域常被遮挡
+        if(bossLast && (Date.now() - bossLastAt) < 120000) return bossLast;
         return null;
       }
       bossUnknown = false;
-      return { name: nm, types: PCDEX[NAME2ID[nm]][1] || [] };
+      var found = { name: nm, types: PCDEX[NAME2ID[nm]][1] || [] };
+      bossLast = found; bossLastAt = Date.now();
+      return found;
     }catch(e){ return null; }
   }
   // 未收录的 Boss 名字：认不出来就记下来，面板上能看，用户可直接反馈补数据
@@ -785,7 +790,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       else if(eta.eta > 30) etaCol = '#ffd54a';
       html += '<div style="display:flex;justify-content:space-between;font-size:10px;margin:0 0 5px;color:#c9d4ea">'
         + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b> · <span style="opacity:.7">' + eta.dps + '/s</span></span>'
-        + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…') + '</span></div>';
+        + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.pct <= 0 ? '已击倒' : (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…')) + '</span></div>';
     }
     var bLine = '';
     if(bossNow && bossNow.name){
@@ -882,7 +887,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '</div>';
     if(showUnknown && unk.length){
       html += '<div style="margin-top:3px;padding:3px 5px;background:#2a1f1a;border:1px solid #6b4530;border-radius:5px;font-size:9px;line-height:1.6;color:#ffb08a">'
-        + '未收录：' + unk.join('、')
+        + '未收录：' + unk.slice(0, 5).join('、') + (unk.length > 5 ? ' 等 ' + unk.length + ' 种' : '')
         + '<div style="opacity:.65;margin-top:2px">把名字告诉我，我重新挖一次 bundle 补进图鉴</div></div>';
     }
     if(html !== lastHtml){ el.innerHTML = html; lastHtml = html; }
@@ -940,6 +945,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       try { if (ev && ev.pointerId != null && el.releasePointerCapture) el.releasePointerCapture(ev.pointerId); } catch(err){}
     }
     var downX = 0, downY = 0, passed = false;
+    el.addEventListener('pointerdown', function(){ lastTouch = Date.now(); }, true);
     el.addEventListener('pointerdown', function(e){
       e.stopPropagation();
       if (e.target.closest('[data-tg]')) return;   // 收起/展开 按钮：不拖，交给 click
@@ -1037,7 +1043,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     else if(!manualFull) curMode = 'mini';
     if(!el || !el.isConnected) build();
     el.style.display = '';
-    if(!dragOn) render();
+    // 手指刚按下面板时先别重写 innerHTML，否则点击会落空
+    if(!dragOn && (Date.now() - lastTouch) > 1200) render();
   }
   setInterval(tick, 800);
   tick();
