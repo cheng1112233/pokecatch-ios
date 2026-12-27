@@ -922,7 +922,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     return out;
   }
   function search(name){
-    var box = document.querySelector('#evt-search');
+    // 队伍界面用 #pc-search，团战弹窗用 #evt-search；哪个开着填哪个
+    var box = document.querySelector('#pc-search');
+    if(!box || box.offsetParent === null) box = document.querySelector('#evt-search');
     if(!box) return false;
     box.value = name;
     try{ box.dispatchEvent(new Event('input', {bubbles: true})); }catch(e){}
@@ -1019,7 +1021,10 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         var curM = 0;
         for(var ri0 = 0; ri0 < rk0.length; ri0++) if(rk0[ri0].name === cur0) curM = rk0[ri0].mult;
         if(top0.mult - curM >= 1){
-          html += '<div style="font-size:10px;margin:0 0 5px;color:#8fb3ff">☛ 换 <b style="color:#cfe0ff">' + top0.name + '</b>（×' + top0.mult + '）会快些</div>';
+          var etA = etaInfo(), fastT = 0;
+          if(etA && etA.eta && curM > 0) fastT = Math.max(1, Math.round(etA.eta * curM / top0.mult));
+          var tail = fastT ? (' · 预计 ≈' + fastT + 's（现在 ≈' + etA.eta + 's）') : ' 会快些';
+          html += '<div style="font-size:10px;margin:0 0 5px;color:#8fb3ff">☛ 换 <b style="color:#cfe0ff">' + top0.name + '</b>（×' + top0.mult + '）' + tail + '</div>';
         }
       }
     }catch(e){}
@@ -1317,6 +1322,14 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     refreshUidMap();
     try { bossNow = detectBoss(); } catch(e){}
     var picker = document.querySelector('#evt-pc') || document.querySelector('.evt-pc');
+    if(!picker){
+      var ts0 = document.querySelector('#screen-team');
+      if(ts0){
+        // #screen-team 是 fixed 定位，offsetParent 恒为 null，只能用计算样式+尺寸判断
+        var cs0 = getComputedStyle(ts0), rc0 = ts0.getBoundingClientRect();
+        if(cs0.display !== 'none' && cs0.visibility !== 'hidden' && rc0.width > 0) picker = ts0;
+      }
+    }
     // 队伍弹窗打开 -> 完整面板（顺手重置手动展开标记）；战斗中/平时 -> 迷你胶囊
     if(picker){ curMode = 'full'; manualFull = false; }
     else if(!manualFull) curMode = 'mini';
