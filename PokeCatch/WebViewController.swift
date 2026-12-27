@@ -736,6 +736,53 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){ return 'type'; }
   }
   function setSortMode(v){ try{ localStorage.setItem('pcAssistSort', v); }catch(e){} }
+  // 挂机前提：队伍是否满 6 只、球还剩多少
+  function bagInfo(){
+    try{
+      var st = JSON.parse(localStorage.getItem('gachamon-save-v1') || '{}');
+      var teamN = (st.team || []).length;
+      var ball = '';
+      var bp = document.querySelector('#bag-panel');
+      if(bp){
+        var m = String(bp.innerText || '').match(/[×x]\s?([\d,]{2,})/);
+        if(m) ball = m[1];
+      }
+      return { team: teamN, ball: ball };
+    }catch(e){ return null; }
+  }
+  // 挂机回来那张「Welcome back」结算卡：存摘要，方便回看打了多久/赚多少/有没有抓传说
+  var lastIdleTxt = '';
+  function catchIdle(){
+    try{
+      var h = document.querySelector('.dc-head');
+      if(!h || !h.parentElement) return;
+      var t = String(h.parentElement.innerText || '').replace(/\s+/g, ' ').trim();
+      if(!t || t.indexOf('Welcome back') < 0) return;
+      var won = (t.match(/Battles won\s*(\d+)/i) || [])[1] || '';
+      var money = (t.match(/\+\s*([\d,]+)\s*₽/) || [])[1] || '';
+      var away = (t.match(/away\s*(\d+\s*(?:min|h|hour)[a-z]*)/i) || [])[1] || '';
+      var rare = '';
+      var lc = t.match(/LEGENDARY CAUGHT\s*([A-Za-z][A-Za-z.'-]{1,13})/i);
+      if(!lc) lc = t.match(/SHINY CAUGHT\s*([A-Za-z][A-Za-z.'-]{1,13})/i);
+      if(lc) rare = lc[1].trim();
+      // 同一张结算卡会随等级动画刷新几次文本，按关键字段去重
+      var key = [away, won, money, rare].join('|');
+      if(key === lastIdleTxt) return;
+      lastIdleTxt = key;
+      var rec = { at: Date.now(), away: away.trim(), won: won, money: money, rare: rare, txt: t.slice(0, 260) };
+      var a = [];
+      try{ a = JSON.parse(localStorage.getItem('pcIdleLog') || '[]') || []; }catch(e){ a = []; }
+      a.unshift(rec);
+      if(a.length > 8) a = a.slice(0, 8);
+      localStorage.setItem('pcIdleLog', JSON.stringify(a));
+    }catch(e){}
+  }
+  function lastIdle(){
+    try{
+      var a = JSON.parse(localStorage.getItem('pcIdleLog') || '[]');
+      return (a && a.length) ? a[0] : null;
+    }catch(e){ return null; }
+  }
   function teamRows(){
     try{ return [].slice.call(document.querySelectorAll('#team-rail .tr-row')); }catch(e){ return []; }
   }
@@ -1012,8 +1059,24 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         }
       }
     }
+    var idle0 = lastIdle();
+    if(idle0 && (idle0.won || idle0.money || idle0.rare)){
+      var iTxt = [];
+      if(idle0.away) iTxt.push(idle0.away);
+      if(idle0.won) iTxt.push(idle0.won + ' 场');
+      if(idle0.money) iTxt.push('+' + idle0.money + '₽');
+      if(idle0.rare) iTxt.push('★' + idle0.rare);
+      html += '<div style="font-size:10px;margin:0 0 4px;color:' + (idle0.rare ? '#ffd54a' : '#9fb0cf') + '">'
+        + '⏱ 上次挂机 ' + iTxt.join(' · ') + '</div>';
+    }
     var unk = unknownList();
+    var bi0 = bagInfo();
+    var teamLine = '';
+    if(bi0){
+      teamLine = '队 ' + bi0.team + '/6' + (bi0.ball ? ' · 球 ' + bi0.ball : '');
+    }
     html += '<div style="margin-top:4px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07);font-size:9px;opacity:.45;display:flex;justify-content:space-between;gap:4px">'
+      + (teamLine ? '<span style="color:' + (bi0.team < 6 ? '#ffb454' : '#9fb0cf') + ';opacity:1">' + teamLine + '</span>' : '')
       + '<span>图鉴 ' + DEX_N + ' · ' + DATA_VER + '</span>'
       + (unk.length
           ? '<span data-u="1" style="color:#ff9c6b;opacity:1;cursor:pointer">未收录 ' + unk.length + ' 种 ◎</span>'
@@ -1168,6 +1231,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){}
   }
   function tick(){
+    catchIdle();
     publishKnown();
     refreshUidMap();
     try { bossNow = detectBoss(); } catch(e){}
