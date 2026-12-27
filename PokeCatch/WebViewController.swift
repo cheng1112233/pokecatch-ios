@@ -777,6 +777,30 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       localStorage.setItem('pcIdleLog', JSON.stringify(a));
     }catch(e){}
   }
+  // 挂机停了的最直接信号：页面已经好几分钟没有任何战斗动作
+  function stallMin(){
+    try{
+      var t = window.__pcLastAct || 0;
+      if(!t) return 0;
+      var d = Date.now() - t;
+      return d > 0 ? Math.floor(d / 60000) : 0;
+    }catch(e){ return 0; }
+  }
+  // 上次挂机的效率：每分钟几场、每分钟多少钱
+  function idleRate(rec){
+    try{
+      var m = String(rec.away || '').match(/(\d+)\s*(min|h|hour)/i);
+      if(!m) return '';
+      var min = parseInt(m[1], 10) * (/min/i.test(m[2]) ? 1 : 60);
+      if(!min) return '';
+      var won = parseInt(rec.won || '0', 10);
+      var money = parseInt(String(rec.money || '0').replace(/,/g, ''), 10);
+      var out = [];
+      if(won) out.push((Math.round(won / min * 10) / 10) + ' 场/分');
+      if(money) out.push(Math.round(money / min) + '₽/分');
+      return out.join(' · ');
+    }catch(e){ return ''; }
+  }
   function lastIdle(){
     try{
       var a = JSON.parse(localStorage.getItem('pcIdleLog') || '[]');
@@ -909,8 +933,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var alive0 = aliveCount();
       var et2 = etaInfo();
       var info = '';
+      var sm2 = stallMin();
       if(et2 && et2.fresh){ et2 = null; }
-      if(alive0 > 0 && alive0 <= 2){
+      if(sm2 >= 5){
+        info = '<span style="font-size:10px;font-weight:700;color:#ff6b6b">停 ' + sm2 + 'm</span>';
+      } else if(alive0 > 0 && alive0 <= 2){
         info = '<span style="font-size:10px;font-weight:700;color:#ff6b6b">剩 ' + alive0 + ' 只</span>';
       } else if(et2){
         var c2 = et2.pct <= 30 ? '#ff8a8a' : (et2.pct <= 60 ? '#ffd54a' : '#9fd8b0');
@@ -973,6 +1000,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         }
       }
     }catch(e){}
+    // 停摆提醒：超过 5 分钟没有战斗动作，多半是球空了/败了/卡章
+    var sm0 = stallMin();
+    if(sm0 >= 5){
+      html += '<div style="font-size:10px;margin:0 0 5px;color:#ff8a8a;font-weight:700">⚠ 已 ' + sm0 + ' 分钟没动作，挂机可能停了</div>';
+    }
     var bLine = '';
     if(bossNow && bossNow.name){
       var tcn = [];
@@ -1066,6 +1098,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(idle0.won) iTxt.push(idle0.won + ' 场');
       if(idle0.money) iTxt.push('+' + idle0.money + '₽');
       if(idle0.rare) iTxt.push('★' + idle0.rare);
+      var rt0 = idleRate(idle0);
+      if(rt0) iTxt.push(rt0);
       html += '<div style="font-size:10px;margin:0 0 4px;color:' + (idle0.rare ? '#ffd54a' : '#9fb0cf') + '">'
         + '⏱ 上次挂机 ' + iTxt.join(' · ') + '</div>';
     }
@@ -2103,6 +2137,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       function handleLogHtml(html){
         try {
           if (html == null) return;
+          try { window.__pcLastAct = Date.now(); } catch (e0) {}
           html = String(html);
           if (html === lastBattleLogHtml) return;
           lastBattleLogHtml = html;
