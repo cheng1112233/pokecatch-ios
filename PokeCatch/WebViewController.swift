@@ -150,6 +150,10 @@ final class WebViewController: UIViewController {
         config.userContentController.addUserScript(
             WKUserScript(source: Self.dpsMeterScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
+        // 排阵：在游戏读档之前，按面板算好的顺序把队伍重排（只动顺序，不改数值）
+        config.userContentController.addUserScript(
+            WKUserScript(source: Self.teamPlanScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
         // 存档守卫：抢先挂钩 localStorage，游戏云同步想清档/用旧档覆盖时先把原档留一份在壳里
         config.userContentController.addUserScript(
             WKUserScript(source: Self.saveGuardScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -478,6 +482,25 @@ final class WebViewController: UIViewController {
       document.addEventListener('visibilitychange', function(){ if(document.hidden) grab(); });
       setInterval(grab, 60000);
     })();
+    """#
+
+
+    /// 排阵脚本：页面开始加载时（游戏读档之前）按面板算好的顺序把队伍重排，
+    /// 游戏之后读到的就是新顺序。只动 team / teamSets 的顺序，不改任何数值。
+    private static let teamPlanScript = #"""
+(function(){try{
+  var raw = localStorage.getItem('pcTeamWant'); if(!raw) return;
+  var plan = JSON.parse(raw), w = plan && plan.uids; if(!w || !w.length) return;
+  var sv = localStorage.getItem('gachamon-save-v1'); if(!sv) return;
+  var o = JSON.parse(sv); if(!o || !o.team || o.team.length !== w.length) return;
+  if(o.team.slice().sort().join(',') !== w.slice().sort().join(',')) return;  // 队伍换过人，计划作废
+  o.team = w.slice();
+  try{
+    var ts = o.teamSets;
+    if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on] && ts.list[ts.on].length === w.length) ts.list[ts.on] = w.slice();
+  }catch(e2){}
+  localStorage.setItem('gachamon-save-v1', JSON.stringify(o));
+}catch(e){}})();
     """#
 
 
@@ -921,6 +944,83 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }
     return out;
   }
+  // ---- 排阵：算出最优上阵顺序写成「计划」，App 下次启动时先改档再读档，队伍就按它上阵 ----
+  var flashMsg = '', flashAt = 0;
+  function flash(t){ flashMsg = t; flashAt = Date.now(); lastHtml = ''; }
+  function orderOn(){ try{ return localStorage.getItem('pcAutoOrder') === '1'; }catch(e){ return false; } }
+  function setOrderOn(v){ try{ localStorage.setItem('pcAutoOrder', v ? '1' : '0'); }catch(e){} }
+  function saveGet(){ try{ return JSON.parse(localStorage.getItem('gachamon-save-v1') || '{}'); }catch(e){ return null; } }
+  function bestOrder(sv){
+    try{
+      var s = sv || saveGet(); if(!s) return null;
+      var team = (s.team || []).slice();
+      if(!team.length) return null;
+      var mons = {}, i;
+      (s.mons || []).forEach(function(m){ if(m && m.uid) mons[m.uid] = m; });
+      var bt = activeBossTypes(), dps = dpsMap(), dmg = outputMap();
+      var arr = [];
+      for(i = 0; i < team.length; i++){
+        var uid = team[i], m = mons[uid];
+        if(!m || !PCDEX[m.id]){ arr.push({uid: uid, name: '', mult: 0, taken: 0, sc: -999, dps: 0, dmg: 0, lv: 1}); continue; }
+        var types = PCDEX[m.id][1], best = 0, taken = 0, k, q;
+        for(k = 0; k < types.length; k++){
+          if(bt.length){ var v = eff(types[k], bt); if(v > best) best = v; }
+          for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > taken) taken = tv; }
+        }
+        var nm = PCDEX[m.id][0];
+        arr.push({uid: uid, name: nm, mult: best, taken: taken,
+          sc: (bt.length ? best * 20 : 0) - taken * 3,
+          dps: dps[nm] || 0, dmg: dmg[nm] || 0, lv: m.level || 1});
+      }
+      arr.sort(function(a, b){ return (b.sc - a.sc) || (b.dps - a.dps) || (b.dmg - a.dmg) || (b.lv - a.lv); });
+      return arr;
+    }catch(e){ return null; }
+  }
+  function sameOrder(a, b){ return a && b && a.length === b.length && a.join(',') === b.join(','); }
+  // 写计划（不打断当前这局）：下次启动由存档守卫在游戏读档前应用
+  function applyOrder(silent){
+    try{
+      var s = saveGet(); if(!s) return false;
+      if(!activeBossTypes().length){ if(!silent) flash('先认到 Boss 属性再排'); return false; }
+      var before = (s.team || []).slice();
+      var arr = bestOrder(s); if(!arr || !arr.length) return false;
+      var after = arr.map(function(a){ return a.uid; });
+      var names = arr.map(function(a){ return a.name || '?'; });
+      localStorage.setItem('pcTeamWant', JSON.stringify({at: Date.now(), uids: after, names: names}));
+      try{
+        var lg = JSON.parse(localStorage.getItem('pcOrderLog') || '[]');
+        lg.unshift({at: Date.now(), names: names.join(' > ')});
+        if(lg.length > 6) lg = lg.slice(0, 6);
+        localStorage.setItem('pcOrderLog', JSON.stringify(lg));
+      }catch(e){}
+      if(sameOrder(before, after)){
+        if(!silent) flash('已经是最优顺序');
+        return false;
+      }
+      // 顺手把当前存档也改好（万一这局之后没有存盘，下次启动前也在位）
+      s.team = after;
+      try{
+        var ts = s.teamSets;
+        if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on] && ts.list[ts.on].length === after.length) ts.list[ts.on] = after.slice();
+      }catch(e2){}
+      localStorage.setItem('gachamon-save-v1', JSON.stringify(s));
+      flash(silent ? ('已自动排阵 → ' + names[0] + '（下次打开生效）') : ('已排好 → 首席 ' + names[0] + '，下次打开 App 生效'));
+      return true;
+    }catch(e){ flash('排阵失败'); return false; }
+  }
+  function orderHead(){
+    try{
+      var s = saveGet(); if(!s) return '';
+      var team = s.team || [], mons = {}, i;
+      (s.mons || []).forEach(function(m){ if(m && m.uid) mons[m.uid] = m; });
+      if(!team.length) return '';
+      var m0 = mons[team[0]];
+      return (m0 && PCDEX[m0.id]) ? PCDEX[m0.id][0] : '';
+    }catch(e){ return ''; }
+  }
+  function planHead(){
+    try{ var p = JSON.parse(localStorage.getItem('pcTeamWant') || 'null'); return (p && p.names && p.names[0]) ? p.names[0] : ''; }catch(e){ return ''; }
+  }
   function search(name){
     // 队伍界面用 #pc-search，团战弹窗用 #evt-search；哪个开着填哪个
     var box = document.querySelector('#pc-search');
@@ -983,6 +1083,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '<span style="padding:2px 0">克制助手</span>'
       + '<span data-tg="1" style="cursor:pointer;display:flex;align-items:center;justify-content:center;min-width:44px;height:24px;padding:0 9px;margin-right:-4px;border-radius:6px;background:#2b3550;font-size:11px;font-weight:600">'
       + (open ? '收起' : '展开') + '</span></div>';
+    if(flashMsg && (Date.now() - flashAt) < 8000){
+      html += '<div style="font-size:10px;margin:0 0 5px;color:#7ce38b;font-weight:700">' + flashMsg + '</div>';
+    }
     var hpf = teamHp();
     if(hpf.length){
       html += '<div style="display:flex;gap:3px;margin:0 0 5px">';
@@ -1056,6 +1159,10 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '<span data-s="type" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'type' ? '#4a7dff' : '#26304a') + '">按克制</span>'
       + '<span data-s="dps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'dps' ? '#4a7dff' : '#26304a') + '">按输出</span>'
       + '<span data-s="sdps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'sdps' ? '#4a7dff' : '#26304a') + '">按秒伤</span></div>';
+    html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
+      + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
+      + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
+      + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead()) : '') + '</span></div>';
     if(open){
       html += '<div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px">';
       for(var i = 0; i < ORDER.length; i++){
@@ -1293,6 +1400,14 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         expandName = (expandName === mn) ? '' : mn;
         lastHtml = ''; render(); return;
       }
+      var oob = e.target.closest('[data-oo]');
+      if(oob){ applyOrder(false); lastHtml = ''; render(); return; }
+      var ob = e.target.closest('[data-o]');
+      if(ob){
+        setOrderOn(!orderOn());
+        if(orderOn()) applyOrder(false); else flash('自动排阵已关');
+        lastHtml = ''; render(); return;
+      }
       var sbtn = e.target.closest('[data-s]');
       if(sbtn){ setSortMode(sbtn.getAttribute('data-s')); lastHtml = ''; render(); return; }
       var chip = e.target.closest('[data-t]');
@@ -1337,11 +1452,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       // 手点开的完整面板：15 秒没碰就自动收回，避免一直挡着战斗画面
       manualFull = false; curMode = 'mini'; lastHtml = '';
     }
+    // 自动排阵：认到 Boss 就把计划写好（不打断当前这局，下次启动生效）
+    try{
+      if(orderOn() && bossNow && bossNow.types && bossNow.types.length && (Date.now() - orderCheckAt) > 20000){
+        orderCheckAt = Date.now();
+        var curT = (saveGet() || {}).team || [];
+        var arrT = bestOrder(null);
+        if(arrT && !sameOrder(curT, arrT.map(function(a){ return a.uid; }))) applyOrder(true);
+      }
+    }catch(e){}
     if(!el || !el.isConnected) build();
     el.style.display = '';
     // 手指刚按下面板时先别重写 innerHTML，否则点击会落空
     if(!dragOn && (Date.now() - lastTouch) > 1200) render();
   }
+  var orderCheckAt = 0;
   setInterval(tick, 800);
   tick();
 })();
