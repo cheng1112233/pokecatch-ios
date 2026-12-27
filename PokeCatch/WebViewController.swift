@@ -1090,6 +1090,71 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return out;
     }catch(e){ return {}; }
   }
+  // 团体战/异色战选队：从全仓库按「预计打完秒数」挑 6 只（同名只留最好那只）
+  function bestSix(){
+    try{
+      var bi = basisInfo(), bt = activeBossTypes(), rest = restHpNow();
+      var ms = myMons(), best = {}, i, k, q;
+      for(i = 0; i < ms.length; i++){
+        var m = ms[i]; if(!m || !PCDEX[m.id]) continue;
+        var nm = PCDEX[m.id][0], types = PCDEX[m.id][1], b = 0, tk = 0;
+        for(k = 0; k < types.length; k++){
+          if(bt.length){ var v = eff(types[k], bt); if(v > b) b = v; }
+          for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > tk) tk = tv; }
+        }
+        var e = estOf(nm, m.level || 1, b, tk, bi, rest);
+        var prev = best[nm];
+        if(!prev || e.est > prev.est || (e.est === prev.est && (m.level || 1) > prev.lv)){
+          best[nm] = {uid: m.uid, name: nm, est: e.est, sec: e.sec, lv: m.level || 1, mult: b};
+        }
+      }
+      var arr = [];
+      for(var kk in best) arr.push(best[kk]);
+      arr.sort(function(a, c){
+        if(a.sec && c.sec && a.sec !== c.sec) return a.sec - c.sec;
+        return (c.est - a.est) || (c.mult - a.mult);
+      });
+      return arr.slice(0, 6);
+    }catch(e){ return []; }
+  }
+  function raidPickerOpen(){ try{ return !!document.querySelector('.evt-slots') && !!document.querySelector('#evt-pc'); }catch(e){ return false; } }
+  // 选队界面里按上面的顺序一只一只填进空槽（等于替你点了 6 次卡片）
+  function autoFill(){
+    try{
+      var wrap = document.querySelector('.evt-slots');
+      if(!wrap){ flash('先打开团体战/异色战选队界面'); return; }
+      var free0 = wrap.querySelectorAll('.evt-slot.free').length;
+      if(!free0){ flash('槽位已满 6 只，先点掉一个'); return; }
+      var picks = bestSix();
+      if(!picks.length){ flash('没算出入选名单'); return; }
+      flash('⚡ 自动上阵中… 0/' + Math.min(6, free0));
+      var done = 0, qi = 0;
+      var step = function(){
+        var leftN = document.querySelectorAll('.evt-slots .evt-slot.free').length;
+        if(!leftN){ flash('已上阵 6 只（按预计打完秒数排的）'); return; }
+        if(qi >= picks.length){ flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
+        var p = picks[qi++];
+        var box = document.querySelector('#evt-search');
+        if(box){ box.value = p.name; box.dispatchEvent(new Event('input', {bubbles:true})); }
+        setTimeout(function(){
+          var cell = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
+          if(!cell){
+            // 列表还没渲染出来时再等一轮，绝不乱点别的宝可梦
+            setTimeout(function(){
+              var c2 = document.querySelector('#evt-pc .pc-cell[data-uid="' + p.uid + '"]');
+              if(c2){ c2.click(); done++; flash('⚡ 自动上阵 ' + done + '/6'); }
+              setTimeout(step, 320);
+            }, 420);
+            return;
+          }
+          cell.click(); done++;
+          flash('⚡ 自动上阵 ' + done + '/6');
+          setTimeout(step, 320);
+        }, 240);
+      };
+      step();
+    }catch(e){ flash('自动上阵失败'); }
+  }
   function bestOrder(sv){
     try{
       var sm = simModel(sv);
@@ -1312,6 +1377,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '<span data-s="sdps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'sdps' ? '#4a7dff' : '#26304a') + '">按秒伤</span></div>';
     html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
       + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
+      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span>' : '')
       + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
       + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead() + (simSecOf(planHead()) ? ' · ≈' + simSecOf(planHead()) + 's' : '')) : '') + '</span></div>';
     if(open){
@@ -1562,6 +1628,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         expandName = (expandName === mn) ? '' : mn;
         lastHtml = ''; render(); return;
       }
+      var afb = e.target.closest('[data-af]');
+      if(afb){ autoFill(); lastHtml = ''; render(); return; }
       var oob = e.target.closest('[data-oo]');
       if(oob){ applyOrder(false); lastHtml = ''; render(); return; }
       var ob = e.target.closest('[data-o]');
