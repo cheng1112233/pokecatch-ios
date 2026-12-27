@@ -710,6 +710,34 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   }
   function hpColor(p){ return p > 50 ? '#5fdc8a' : (p > 25 ? '#ffd54a' : '#ff6b6b'); }
   // 预计还要打多久：已造成伤害 ÷ 已打掉的血量比例 = 整条血需要的伤害，再除以当前 DPS
+  // 敌人满血血量：只用「3~9 秒窗口里的伤害增量 ÷ 血条掉的百分点」推，避免中途进战斗时
+  // 拿已经掉过的血配我们的累计伤害，算出荒唐的「≈7 秒打完」
+  var bossHpSamp = [];
+  function bossMaxHp(){
+    try{
+      var o = window.__pcOutput || {};
+      if(!o.live){ bossHpSamp = []; return 0; }
+      var pct = (typeof o.enemyPct === 'number') ? o.enemyPct : -1;
+      if(pct < 0) return 0;
+      pct = Math.max(0, Math.min(100, pct));
+      var now = Date.now(), tot = o.total || 0, s = {t: now, pct: pct, tot: tot};
+      var last = bossHpSamp[bossHpSamp.length - 1];
+      if(last && (tot < last.tot || pct > last.pct + 1)) bossHpSamp = [];   // 换了一场
+      if(!last || (now - last.t) > 250 || Math.abs(pct - last.pct) > 0.05 || Math.abs(tot - last.tot) > 0){
+        bossHpSamp.push(s); if(bossHpSamp.length > 80) bossHpSamp.shift();
+      }
+      var i, base = null;
+      for(i = bossHpSamp.length - 1; i >= 0; i--){
+        var age = (now - bossHpSamp[i].t) / 1000;
+        if(age >= 3 && age <= 9){ base = bossHpSamp[i]; break; }
+        if(age > 9) break;
+      }
+      if(!base) return 0;
+      var dTot = tot - base.tot, dPct = base.pct - pct;
+      if(dTot <= 0 || dPct <= 0.5) return 0;
+      return dTot / (dPct / 100);
+    }catch(e){ return 0; }
+  }
   function etaInfo(){
     try{
       var o = window.__pcOutput;
@@ -719,11 +747,14 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       pct = Math.max(0, Math.min(100, pct));
       var tot = o.total || 0, dnow = o.dpsNow || 0;
       // 敌人满血但已有一堆累计伤害 = 上一场刚结束、新一场才开打，别把旧 DPS 当本场
-      var res = { pct: Math.round(pct), dps: dnow, eta: 0, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
-      if(pct > 0 && pct < 100 && tot > 0 && dnow > 0){
-        var fullHp = tot / (1 - pct / 100);
-        var rest = fullHp - tot;
-        if(rest > 0) res.eta = Math.max(1, Math.round(rest / dnow));
+      var res = { pct: Math.round(pct), dps: dnow, eta: 0, full: 0, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
+      if(pct > 0 && pct < 100 && dnow > 0){
+        var fullHp = bossMaxHp();
+        if(fullHp > 0){
+          res.full = Math.round(fullHp);
+          var rest = fullHp * pct / 100;
+          if(rest > 0) res.eta = Math.max(1, Math.round(rest / dnow));
+        }
       }
       return res;
     }catch(e){ return null; }
@@ -1018,10 +1049,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   // 敌方还剩多少血（绝对值估算）
   function restHpNow(){
     try{
-      var o = window.__pcOutput || {}, et = etaInfo();
-      if(et && et.pct > 0 && et.pct < 100 && o.total > 0){
-        var full = o.total / (1 - et.pct / 100);
-        return Math.max(0, Math.round(full * et.pct / 100));
+      var et = etaInfo();
+      if(et && et.pct > 0 && et.pct < 100 && et.full > 0){
+        return Math.max(0, Math.round(et.full * et.pct / 100));
       }
     }catch(e){}
     return 0;
@@ -1110,7 +1140,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       var arr = [];
       for(var kk in best) arr.push(best[kk]);
-      arr.sort(function(a, c){
+      arr.sort(function(a, c){   // 实测过的优先，再按预计秒数；没实测的按克制×等级
+        if(a.known !== c.known) return a.known ? -1 : 1;
         if(a.sec && c.sec && a.sec !== c.sec) return a.sec - c.sec;
         return (c.est - a.est) || (c.mult - a.mult);
       });
@@ -1409,7 +1440,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if(!bestSec || s4 < bestSec){ bestSec = s4; fastName = r[q4].name; }
           if(r[q4].known && (!bestSec2 || s4 < bestSec2)){ bestSec2 = s4; fastK = r[q4].name; }
         }
-        if(fastK) fastName = fastK;
+        fastName = fastK;   // 只认实测过的，别把「全是估的」那只标成最快
       }catch(e9){}
       if(sm === 'type' && !bt.length){ html += '<div style="opacity:.6">还没认到 Boss，点上面的属性手动选一个</div>'; }
       else if(!r.length){ html += '<div style="opacity:.6">没读到队伍数据</div>'; }
@@ -1429,7 +1460,10 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + (m.taken > 1 ? '<span style="color:#ff7b7b">⚠</span>' : '')
             + m.name
             + ' <span style="opacity:.5">Lv' + m.level + (m.cnt > 1 ? ' ×' + m.cnt + '只' : '') + '</span>'
-            + (m.sec ? '<span style="color:#9fd8b0;opacity:.85;margin-left:3px">≈' + (m.secF && m.secF < 10 ? (Math.round(m.secF * 10) / 10) : m.sec) + 's</span>' : '') + '</span>'
+            + (m.known
+                ? (m.sec ? '<span style="color:#9fd8b0;opacity:.85;margin-left:3px">≈' + (m.secF && m.secF < 10 ? (Math.round(m.secF * 10) / 10) : m.sec) + 's</span>' : '')
+                : '<span style="color:#8a97b8;opacity:.75;margin-left:3px">≈?</span>')
+            + '</span>'
             + '<span style="opacity:.5;min-width:34px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
             + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
             + '<span style="color:' + col + ';min-width:22px;text-align:right">×' + m.mult + '</span>'
@@ -1454,6 +1488,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           }
         }
         if(hasDanger) html += '<div style="opacity:.55;font-size:9px;margin-top:2px">⚠ 会被 Boss 克制，别先上</div>';
+        html += '<div style="opacity:.5;font-size:9px;margin-top:2px">≈? = 这只还没实测，按等级×克制估；打过一场就有真数据</div>';
         // 通关用时对比：本场已用 / 上一场 / 近 10 场平均
         var seg = [];
         try{
