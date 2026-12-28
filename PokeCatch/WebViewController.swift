@@ -506,7 +506,9 @@ final class WebViewController: UIViewController {
       var et0 = o.eventTeams;
       if(et0){
         ['zone:' + zid, 'zone:' + (o.adv && o.adv.event)].forEach(function(k){
-          if(k && et0[k] && Array.isArray(et0[k]) && et0[k].length === u.length) et0[k] = u.slice();
+          if(!k || !et0) return;
+          if(!et0[k] || !Array.isArray(et0[k])) et0[k] = u.slice();
+          else et0[k] = u.slice();
         });
       }
     }catch(e4){}
@@ -1307,11 +1309,13 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         var bulk = sp ? (sp[0] + sp[2] + sp[4]) / 3 : 60;         // 血量+防+特防 均值
         var lvF = 0.4 + 0.6 * Math.min(1, lv / 100);              // 等级折算（Lv100=1.0）
         var estD = seenD > 0 ? (seenD * 3.2) : powS;              // 有实测秒伤就用实测（换算到同一量纲），否则用种族输出
-        estD = estD * lvF * (1 + bulk / 300);
+        estD = estD * lvF * (1 + bulk / 160);                     // 耐久权重加大：多轮团战里活得久才打得完
         var mul = b > 0 ? b : 1;
         var exp = estD * mul;
-        if(tk > 1) exp = exp * 0.6;                              // 会被 Boss 克：容易被秒，扣分（但不再一刀切排除）
-        else if(res < 1) exp = exp * 1.15;                       // 抗打：能多输出几轮
+        // 抗打/被克：团战是多轮消耗，站得住比一时爆发更值钱
+        if(tk >= 2) exp = exp * 0.35;
+        else if(tk > 1) exp = exp * 0.75;
+        else if(res < 1) exp = exp * 1.35;                       // 双抗：Boss 打它不痛
         if(seenD > 0) exp = exp * 1.1;                            // 打过、数据可信的优先
         var prev = best[nm];
         if(!prev || exp > prev.exp || (exp === prev.exp && lv > prev.lv)){
@@ -1600,7 +1604,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         var et2 = s.eventTeams;
         if(et2){
           ['zone:' + zid2, 'zone:' + (s.adv && s.adv.event)].forEach(function(k){
-            if(k && et2[k] && Array.isArray(et2[k]) && et2[k].length === after.length) et2[k] = after.slice();
+            if(!k || !et2) return;
+            if(!et2[k] || !Array.isArray(et2[k])) et2[k] = after.slice();
+            else et2[k] = after.slice();
           });
         }
       }catch(e2){}
