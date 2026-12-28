@@ -1846,7 +1846,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if(et2.round > 1) tail2 += ' <span style="color:#ffb347">第' + et2.round + '轮</span>';
         }
         info = '<span style="font-size:10px;font-weight:700;color:' + c2 + ';white-space:nowrap">'
-          + (et2.pct <= 0 ? '击倒' : (et2.fresh ? '估算中' : (et2.eta ? '≈' + et2.eta + 's' : et2.pct + '%'))) + tail2 + '</span>';
+          + (et2.pct <= 0 ? '击倒' : (et2.fresh ? '估算中' : (et2.eta ? '≈' + et2.eta + 's' : (et2.pct >= 98 ? '刚开打' : '≈?')))) + tail2 + '</span>';
       } else if(tag){
         info = '<span style="font-size:10px;color:#8fb3ff;max-width:58px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + tag + '</span>';
       } else {
