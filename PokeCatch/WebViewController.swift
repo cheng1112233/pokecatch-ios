@@ -1806,7 +1806,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     return true;
   }
   var el = null, open = true, lastHtml = '', dragMoved = false, dragOn = false;
-  var curMode = 'full', manualFull = false, expandName = '', showUnknown = false;
+  var curMode = 'full', manualFull = false, expandName = '', showUnknown = false, userMin = false, wasPicker = false;
   function render(){
     if(!el) return;
     var bt = activeBossTypes();
@@ -2167,8 +2167,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(!tg) return;
       e.stopPropagation();
       tgTime = Date.now();
-      if(open){ curMode = 'mini'; manualFull = false; }
-      else { open = true; }
+      if(open){ curMode = 'mini'; manualFull = false; userMin = true; }
+      else { open = true; userMin = false; }
       lastHtml = ''; render();
     }, true);
     el.addEventListener('click', function(e){
@@ -2176,15 +2176,15 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if (dragMoved) { dragMoved = false; return; }
       // 迷你胶囊：点一下就展开成完整面板
       if (curMode === 'mini') {
-        curMode = 'full'; manualFull = true; lastHtml = '';
+        curMode = 'full'; manualFull = true; userMin = false; lastHtml = '';
         el.style.width = '216px'; el.style.padding = '6px 7px';
         render(); return;
       }
       if (e.target.closest('[data-tg]')) {
         if (Date.now() - tgTime < 800) return;
         // 展开状态 -> 收成迷你胶囊；已收起 -> 恢复内容
-        if (open) { open = true; curMode = 'mini'; manualFull = false; }
-        else { open = true; }
+        if (open) { open = true; curMode = 'mini'; manualFull = false; userMin = true; }
+        else { open = true; userMin = false; }
         lastHtml = ''; render(); return;
       }
       var autoBtn = e.target.closest('[data-a]');
@@ -2255,7 +2255,12 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
     }
     // 队伍弹窗打开 -> 完整面板（顺手重置手动展开标记）；战斗中/平时 -> 迷你胶囊
-    if(picker){ curMode = 'full'; manualFull = false; }
+    var np = !!picker;
+    if(np && !wasPicker){ curMode = 'full'; manualFull = false; userMin = false; }   // 刚打开界面：默认展开
+    if(!np) userMin = false;                                                        // 离开界面后清掉"主动收起"
+    wasPicker = np;
+    if(userMin) curMode = 'mini';
+    else if(np) curMode = 'full';
     else if(!manualFull) curMode = 'mini';
     else if(manualFull && !expandName && !dragOn && (Date.now() - lastTouch) > 15000){
       // 手点开的完整面板：15 秒没碰就自动收回，避免一直挡着战斗画面
