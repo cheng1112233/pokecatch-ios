@@ -2268,18 +2268,19 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     el.addEventListener('click', function(e){
       e.stopPropagation();
       if (dragMoved) { dragMoved = false; return; }
-      // 迷你胶囊：点一下就展开成完整面板
+      // 收起/展开按钮：pointerup 已经切过了，这里必须吃掉这次 click，否则会立刻又切回去（表现为「点很多次才收起」）
+      if (e.target.closest('[data-tg]')) {
+        if (Date.now() - tgTime < 500) return;
+        if (open) { curMode = 'mini'; manualFull = false; userMin = true; }
+        else { open = true; userMin = false; }
+        lastHtml = ''; render(); return;
+      }
+      // 迷你胶囊：点一下就展开成完整面板（但刚点完收起的这次 click 不算）
       if (curMode === 'mini') {
+        if (Date.now() - tgTime < 500) return;
         curMode = 'full'; manualFull = true; userMin = false; lastHtml = '';
         el.style.width = '216px'; el.style.padding = '6px 7px';
         render(); return;
-      }
-      if (e.target.closest('[data-tg]')) {
-        if (Date.now() - tgTime < 800) return;
-        // 展开状态 -> 收成迷你胶囊；已收起 -> 恢复内容
-        if (open) { open = true; curMode = 'mini'; manualFull = false; userMin = true; }
-        else { open = true; userMin = false; }
-        lastHtml = ''; render(); return;
       }
       var autoBtn = e.target.closest('[data-a]');
       if (autoBtn) {
