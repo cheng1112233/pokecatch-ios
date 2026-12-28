@@ -1311,15 +1311,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         var powS = sp ? Math.max(sp[1], sp[3]) : 60;              // 攻击或特攻，取高的那边
         var bulk = sp ? (sp[0] + sp[2] + sp[4]) / 3 : 60;         // 血量+防+特防 均值
         var lvF = 0.4 + 0.6 * Math.min(1, lv / 100);              // 等级折算（Lv100=1.0）
-        var estD = seenD > 0 ? (seenD * 3.2) : powS;              // 有实测秒伤就用实测（换算到同一量纲），否则用种族输出
-        estD = estD * lvF * (1 + bulk / 160);                     // 耐久权重加大：多轮团战里活得久才打得完
         var mul = b > 0 ? b : 1;
-        var exp = estD * mul;
+        var exp;
+        if(seenD > 0){
+          // 有实测秒伤：直接用真实输出（已经包含这只宠的招式动画/威力/克制效果），不再乘属性倍率
+          exp = seenD * (1 + bulk / 400);
+        }else{
+          // 没打过：用种族输出 × 等级 × 耐久 × 克制倍率估
+          // 换算到「实测秒伤」同一量纲：种族输出普遍比真实秒伤高约 4.5 倍
+          exp = powS * lvF * (1 + bulk / 160) * mul / 4.5;
+        }
         // 抗打/被克：团战是多轮消耗，站得住比一时爆发更值钱
         if(tk >= 2) exp = exp * 0.35;
         else if(tk > 1) exp = exp * 0.75;
         else if(res < 1) exp = exp * 1.35;                       // 双抗：Boss 打它不痛
-        if(seenD > 0) exp = exp * 1.1;                            // 打过、数据可信的优先
+
         var prev = best[nm];
         if(!prev || exp > prev.exp || (exp === prev.exp && lv > prev.lv)){
           best[nm] = {uid: m.uid, id: m.id, name: nm, exp: exp, known: seenD > 0, lv: lv, mult: b, tk: tk};
