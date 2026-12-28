@@ -670,7 +670,38 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function autoMode(){ try{ return localStorage.getItem('pcAssistAuto') !== '0'; }catch(e){ return true; } }
   function setAutoMode(v){ try{ localStorage.setItem('pcAssistAuto', v ? '1' : '0'); }catch(e){} }
   // 自动识别到 Boss 就用它的属性；手动选过就用手的（「自动」按钮可切回）
+  // 当前打开的团战详情/选队弹窗上直接写着 Boss 属性（span.ty[data-type]），优先用它，
+  // 否则会沿用上一次打过的 Boss（比如刚打完凯路迪欧去打闪电鸟，属性还停在 水·格斗）
+  function domBossTypes(){
+    try{
+      var sels = ['#evt-pick-head .type[data-type]', '#evt-pick-head .ty[data-type]', '.mp-det .mp-chips .ty[data-type]', '.mp-det .mp-chips .type[data-type]'];
+      for(var s = 0; s < sels.length; s++){
+        var els = document.querySelectorAll(sels[s]), out = [], i;
+        for(i = 0; i < els.length; i++){
+          var t = els[i].getAttribute('data-type');
+          if(t && out.indexOf(t) < 0) out.push(t);
+        }
+        if(out.length) return out;
+      }
+    }catch(e){}
+    return [];
+  }
+  function domBossName(){
+    try{
+      var h = document.querySelector('#evt-pick-head h2');
+      if(h){
+        var t = String(h.textContent || '').replace(/\s+/g, ' ').trim();
+        var m = t.split(/\bvs\.?\b|contre/i).pop();
+        if(m) return m.trim();
+      }
+      var d = document.querySelector('.mp-det .ttl h3, .mp-det h3');
+      if(d && d.textContent.trim()) return d.textContent.trim();
+    }catch(e){}
+    return '';
+  }
   function activeBossTypes(){
+    var d = domBossTypes();
+    if(d.length) return d;
     if(autoMode() && bossNow && bossNow.types && bossNow.types.length) return bossNow.types;
     return bossTypes();
   }
@@ -722,15 +753,21 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       pct = Math.max(0, Math.min(100, pct));
       var now = Date.now(), tot = o.total || 0, s = {t: now, pct: pct, tot: tot};
       var last = bossHpSamp[bossHpSamp.length - 1];
-      if(last && (tot < last.tot || pct > last.pct + 1)) bossHpSamp = [];   // 换了一场
+      if(last && (tot < last.tot || pct > last.pct + 1)){                     // 换了一场
+        bossHpSamp = [];
+        if(last && pct > last.pct + 20) bossRound++;                            // 打输了自动重开 = 新一轮
+      }
       if(!last || (now - last.t) > 250 || Math.abs(pct - last.pct) > 0.05 || Math.abs(tot - last.tot) > 0){
         bossHpSamp.push(s); if(bossHpSamp.length > 80) bossHpSamp.shift();
       }
-      var i, base = null;
+      // 先用整段累计（血量百分比只有整数，短窗口容易 1% 误差就翻倍）
+      var f0 = bossHpSamp[0], i, base = null;
+      var segT = (now - f0.t) / 1000, segD = tot - f0.tot, segP = f0.pct - pct;
+      if(segT >= 6 && segP >= 2 && segD > 0) return segD / (segP / 100);
       for(i = bossHpSamp.length - 1; i >= 0; i--){
         var age = (now - bossHpSamp[i].t) / 1000;
-        if(age >= 3 && age <= 9){ base = bossHpSamp[i]; break; }
-        if(age > 9) break;
+        if(age >= 3 && age <= 12){ base = bossHpSamp[i]; break; }
+        if(age > 12) break;
       }
       if(!base) return 0;
       var dTot = tot - base.tot, dPct = base.pct - pct;
@@ -754,6 +791,17 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return dTot / dt;
     }catch(e){ return 0; }
   }
+  // 本场累计秒伤（从这场的第一个采样算起）：比 3~9 秒窗口稳，血条只有整数百分比不会乱跳
+  function cumDps(){
+    try{
+      if(bossHpSamp.length < 3) return 0;
+      var first = bossHpSamp[0], cur = bossHpSamp[bossHpSamp.length - 1];
+      var dt = (cur.t - first.t) / 1000; if(dt < 4) return 0;
+      var dTot = cur.tot - first.tot; if(dTot <= 0) return 0;
+      return dTot / dt;
+    }catch(e){ return 0; }
+  }
+  var etaLast = 0, etaLastAt = 0, bossRound = 1;
   function etaInfo(){
     try{
       var o = window.__pcOutput;
@@ -765,17 +813,27 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       // 近 10 秒的 dpsNow 偏「峰值」，实机验证会比真实持续输出高 40% 左右（ETA 因此乐观 1/3），
       // 用「本场累计 ÷ 本场已用时」当持续输出更接近真实
       // 队伍会倒人（本场输出越打越低），只取近 20 秒反而乐观：取「近 15 秒」和「近 35 秒」里较小的那个
-      var s1 = dpsOver(8, 18), s2 = dpsOver(24, 40), sus = 0;
-      if(s1 > 0 && s2 > 0) sus = Math.min(s1, s2); else sus = s1 || s2;
+      var s1 = dpsOver(8, 18), s2 = dpsOver(24, 40), avg = cumDps(), sus = 0;
+      var rec = (s1 > 0 && s2 > 0) ? Math.min(s1, s2) : (s1 || s2);
+      if(avg > 0 && rec > 0) sus = Math.min(avg * 1.15, rec);   // 累计偏乐观（后期掉人），和近期取小
+      else sus = rec || avg;
       if(sus > 0) dnow = Math.round(sus);
       // 敌人满血但已有一堆累计伤害 = 上一场刚结束、新一场才开打，别把旧 DPS 当本场
-      var res = { pct: Math.round(pct), dps: dnow, eta: 0, full: 0, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
+      var res = { pct: Math.round(pct), dps: dnow, eta: 0, full: 0, round: bossRound, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
       if(pct > 0 && pct < 100 && dnow > 0){
         var fullHp = bossMaxHp();
         if(fullHp > 0){
           res.full = Math.round(fullHp);
           var rest = fullHp * pct / 100;
-          if(rest > 0) res.eta = Math.max(1, Math.round(rest / dnow));
+          if(rest > 0){
+            var raw = Math.max(1, rest / dnow);
+            var now2 = Date.now();
+            if(etaLast > 0 && raw > etaLast * 2) raw = etaLast * 2;
+            if(etaLast > 0 && raw < etaLast / 2) raw = etaLast / 2;
+            if(etaLast > 0 && (now2 - etaLastAt) < 20000) raw = etaLast * 0.65 + raw * 0.35;   // 平滑，别一秒一个数
+            etaLast = raw; etaLastAt = now2;
+            res.eta = Math.max(1, Math.round(raw));
+          }
         }
       }
       return res;
@@ -1083,7 +1141,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     var mul = mult > 0 ? mult : 1;
     var basis = seen > 0 ? (seen / mul) : (bi.uAvg * (lv || 1));
     var ed = basis * mul;
-    if(taken > 1) ed = ed / (1 + (taken - 1) * 0.35);   // 会被打倒，折算掉换人空转
+    if(taken > 1) ed = ed / (1 + (taken - 1) * 0.55);   // 会被打倒，折算掉换人空转（实机被 2 倍克的全队 50 秒就没了）
     var sf = (restHp > 0 && ed > 0) ? (restHp / ed) : 0;
     return {est: Math.round(ed), sec: sf ? Math.max(1, Math.round(sf)) : 0, secF: sf, known: seen > 0};
   }
@@ -1142,31 +1200,72 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return out;
     }catch(e){ return {}; }
   }
-  // 团体战/异色战选队：从全仓库按「预计打完秒数」挑 6 只（同名只留最好那只）
-  function bestSix(){
+  // ---- 按 Boss 记的实测秒伤（同一只 Boss 打过一次后，下次直接用真数据排序）----
+  function bossKey(){
     try{
-      var bi = basisInfo(), bt = activeBossTypes(), rest = restHpNow();
-      var ms = myMons(), best = {}, i, k, q;
+      var nm = domBossName() || (bossNow && bossNow.name) || '';
+      var ty = domBossTypes(); if(!ty.length && bossNow && bossNow.types) ty = bossNow.types;
+      if(!nm && !ty.length) return '';
+      return nm + '|' + (ty || []).join(',');
+    }catch(e){ return ''; }
+  }
+  function bossDpsStore(){
+    try{ var v = JSON.parse(localStorage.getItem('pcBossDps') || '{}'); return (v && typeof v === 'object') ? v : {}; }catch(e){ return {}; }
+  }
+  function saveBossDps(){
+    try{
+      var o = window.__pcOutput; if(!o) return;
+      if(!o.elapsed || o.elapsed < 5) return;   // 开打不足 5 秒的先不记（数太飘）
+      var k = bossKey(); if(!k || k.indexOf('|') < 0) return;
+      var dm = dpsMap(), all = bossDpsStore(), cur = all[k] || {};
+      for(var n in dm){ if(!dm[n]) continue; if(!cur[n] || dm[n] > cur[n]) cur[n] = dm[n]; }
+      all[k] = cur;
+      localStorage.setItem('pcBossDps', JSON.stringify(all));
+    }catch(e){}
+  }
+  var LEGEND = {144:1,145:1,146:1,150:1,151:1,243:1,244:1,245:1,249:1,250:1,251:1,377:1,378:1,379:1,380:1,381:1,382:1,383:1,384:1,385:1,386:1,480:1,481:1,482:1,483:1,484:1,485:1,486:1,487:1,488:1,489:1,490:1,491:1,492:1,493:1,494:1,638:1,639:1,640:1,641:1,642:1,643:1,644:1,645:1,646:1,647:1,648:1,649:1,716:1,717:1,718:1,719:1,720:1,721:1};
+  // 团体战/异色战选队：从全仓库按「预计打完秒数」挑 6 只（同名只留最好那只）
+  function bestSix(limitLegend){
+    try{
+      var bi = basisInfo(), bt = activeBossTypes(), i, k, q;
+      var bd = bossDpsStore()[bossKey()] || {}, dm = {};
+      try{ dm = dpsMap(); }catch(e){}
+      var ms = myMons(), best = {};
       for(i = 0; i < ms.length; i++){
         var m = ms[i]; if(!m || !PCDEX[m.id]) continue;
-        var nm = PCDEX[m.id][0], types = PCDEX[m.id][1], b = 0, tk = 0;
+        var nm = PCDEX[m.id][0], types = PCDEX[m.id][1], b = 0, tk = 0, res = 1;
         for(k = 0; k < types.length; k++){
           if(bt.length){ var v = eff(types[k], bt); if(v > b) b = v; }
-          for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > tk) tk = tv; }
+          for(q = 0; q < bt.length; q++){
+            var tv = eff(bt[q], types[k]); if(tv > tk) tk = tv;
+            if(tv < res) res = tv;                                // Boss 打它反而不痛 = 抗打
+          }
         }
-        var e = estOf(nm, m.level || 1, b, tk, bi, rest);
+        var lv = m.level || 1;
+        var seenD = dm[nm] || bd[nm] || 0;                       // 先看本场/上场实测，再看这只 Boss 的历史实测
+        var estD = seenD > 0 ? seenD : (bi.uAvg > 0 ? bi.uAvg * lv * 0.55 : lv * 0.8);   // 完全没数据时用等级当基准
+        var mul = b > 0 ? b : 1;
+        var exp = estD * mul;
+        if(tk > 1) exp = exp * 0.45;                             // 会被 Boss 克：打不久，还要算换人空转
+        else if(res < 1) exp = exp * 1.25;                       // 抗打：能多输出几轮
         var prev = best[nm];
-        if(!prev || e.est > prev.est || (e.est === prev.est && (m.level || 1) > prev.lv)){
-          best[nm] = {uid: m.uid, id: m.id, name: nm, est: e.est, sec: e.sec, lv: m.level || 1, mult: b};
+        if(!prev || exp > prev.exp || (exp === prev.exp && lv > prev.lv)){
+          best[nm] = {uid: m.uid, id: m.id, name: nm, exp: exp, known: seenD > 0, lv: lv, mult: b, tk: tk};
         }
       }
-      var arr = [];
-      for(var kk in best) arr.push(best[kk]);
-      arr.sort(function(a, c){   // 实测过的优先，再按预计秒数；没实测的按克制×等级
-        if(a.known !== c.known) return a.known ? -1 : 1;
-        if(a.sec && c.sec && a.sec !== c.sec) return a.sec - c.sec;
-        return (c.est - a.est) || (c.mult - a.mult);
+      var arr = []; for(var kk in best) arr.push(best[kk]);
+      arr.sort(function(a, c){                                   // 先排除会被 2 倍克的，其余按期望输出
+        if(a.tk !== c.tk) return a.tk ? 1 : -1;
+        return c.exp - a.exp;
       });
+      if(limitLegend){
+        var out = [], leg = 0;
+        for(i = 0; i < arr.length && out.length < 6; i++){
+          if(LEGEND[arr[i].id]){ if(leg) continue; leg = 1; }
+          out.push(arr[i]);
+        }
+        return out;
+      }
       return arr.slice(0, 12);
     }catch(e){ return []; }
   }
@@ -1359,8 +1458,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var root = pickRoot();
       if(root === document || !slotEls(root).length){ flash('先打开团体战/异色战选队界面'); return; }
       var free0 = freeSlots(root);
-      if(free0 <= 0){ flash('没检测到空槽（共 ' + slotEls(root).length + ' 个槽）'); return; }
-      var picks = bestSix();
+      if(free0 <= 0){ flash('6 个槽都满了，先点掉一只，或点「⇄ 换6只」'); return; }
+      var picks = bestSix(true);
       if(!picks.length){ flash('没算出入选名单'); return; }
       flash('⚡ 自动上阵中… 0/' + free0);
       var done = 0, qi = 0, last = free0;
@@ -1370,7 +1469,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         if(qi >= picks.length){ flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
         var p = picks[qi++];
         var box = root.querySelector('#evt-search, input[type="search"]');
-        if(box){ box.value = p.name; box.dispatchEvent(new Event('input', {bubbles:true})); }
+        if(box){ box.value = enOfName(p.name); box.dispatchEvent(new Event('input', {bubbles:true})); }
         setTimeout(function(){
           var tryClick = function(retry){
             var cell = pcCellOf(p.uid, root);
@@ -1393,6 +1492,41 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){ flash('自动上阵失败'); }
   }
 
+  // ---- 「换成最快 6 只」：点掉已上阵的（点槽位 = 游戏自己的移出动作），再走一键上阵 ----
+  function freeCountIn(root){
+    var sl = (root || pickRoot()).querySelectorAll('.team-slots .slot, .evt-slot'), n = 0, i;
+    for(i = 0; i < sl.length; i++) if(!sl[i].querySelector('img') && !sl[i].getAttribute('title')) n++;
+    return n;
+  }
+  function tapSlot(el){
+    try{
+      var r = el.getBoundingClientRect();
+      var base = {bubbles:true, cancelable:true, clientX:r.left + r.width / 2, clientY:r.top + r.height / 2, pointerId:66, pointerType:'mouse', isPrimary:true, button:0};
+      el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {buttons:1})));
+      document.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {buttons:0})));
+      return true;
+    }catch(e){ return false; }
+  }
+  function autoFillReplace(){
+    try{
+      if(teamScreenRoot()){ flash('这个界面改不了已有队伍，先点掉一只再来'); return; }
+      var root = pickRoot();
+      if(root === document || !slotEls(root).length){ flash('先打开团体战/异色战选队界面'); return; }
+      var names = (function(){ var out = [], sl = slotEls(root), i; for(i = 0; i < sl.length; i++){ var t = sl[i].getAttribute('title'); if(t) out.push(t); } return out; })();
+      if(!names.length){ autoFill(); return; }
+      flash('先点掉已上阵的 ' + names.length + ' 只…');
+      var guard = 0;
+      var step = function(){
+        if(++guard > 14){ autoFill(); return; }
+        var sl = slotEls(root), i, target = null;
+        for(i = 0; i < sl.length; i++){ if(!isFreeSlot(sl[i])){ target = sl[i]; break; } }
+        if(!target){ setTimeout(function(){ autoFill(); }, 240); return; }
+        tapSlot(target);
+        setTimeout(step, 300);
+      };
+      step();
+    }catch(e){ flash('换队失败'); }
+  }
   function bestOrder(sv){
     try{
       var sm = simModel(sv);
@@ -1474,12 +1608,26 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function planHead(){
     try{ var p = JSON.parse(localStorage.getItem('pcTeamWant') || 'null'); return (p && p.names && p.names[0]) ? p.names[0] : ''; }catch(e){ return ''; }
   }
+  var EN_OF = null;
+  function enOfName(nm){
+    try{
+      if(!EN_OF){
+        EN_OF = {};
+        for(var id in PCEN){
+          if(!Object.prototype.hasOwnProperty.call(PCEN, id)) continue;
+          var cn = (PCDEX[id] && PCDEX[id][0]) || '';
+          if(cn && !EN_OF[cn]) EN_OF[cn] = PCEN[id];
+        }
+      }
+      return EN_OF[nm] || nm;
+    }catch(e){ return nm; }
+  }
   function search(name){
     // 队伍界面用 #pc-search，团战弹窗用 #evt-search；哪个开着填哪个
     var box = document.querySelector('#pc-search');
     if(!box || box.offsetParent === null) box = document.querySelector('#evt-search');
     if(!box) return false;
-    box.value = name;
+    box.value = enOfName(name);
     try{ box.dispatchEvent(new Event('input', {bubbles: true})); }catch(e){}
     try{ box.focus(); }catch(e){}
     return true;
@@ -1560,7 +1708,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       if(eta.eta > 60) etaCol = '#ff8a8a';
       else if(eta.eta > 30) etaCol = '#ffd54a';
       html += '<div style="display:flex;justify-content:space-between;font-size:10px;margin:0 0 5px;color:#c9d4ea">'
-        + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b> · <span style="opacity:.7">' + (eta.fresh ? '—' : eta.dps + '/s') + '</span></span>'
+        + '<span>敌血 <b style="color:' + hpColor(eta.pct) + '">' + eta.pct + '%</b>' + (eta.round > 1 ? ' <span style="color:#ffb347">第' + eta.round + '轮</span>' : '') + ' · <span style="opacity:.7">' + (eta.fresh ? '—' : eta.dps + '/s') + '</span></span>'
         + '<span style="color:' + etaCol + ';font-weight:700">' + (eta.pct <= 0 ? '已击倒' : (eta.fresh ? '刚开打' : (eta.eta ? '≈ ' + eta.eta + ' 秒打完' : '估算中…'))) + '</span></div>';
     }
     // 下一只自动上场的：如果它会被 Boss 克，提前说一句，好换顺序或吃药
@@ -1599,12 +1747,17 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           + '本段 ' + hv0.battles + ' 场 · 击倒 ' + hv0.kills + ' · 经验 +' + expT + '</div>';
       }
     }catch(e){}
-    var bLine = '';
-    if(bossNow && bossNow.name){
+    var bLine = '', bTy = domBossTypes(), bNm = domBossName();
+    if(bTy.length || bNm){
       var tcn = [];
-      for(var bi = 0; bi < bossNow.types.length; bi++) tcn.push(TCN[bossNow.types[bi]] || bossNow.types[bi]);
+      for(var bi = 0; bi < bTy.length; bi++) tcn.push(TCN[bTy[bi]] || bTy[bi]);
+      bLine = (bNm ? ' <span style="color:#8fb3ff;font-size:10px">' + bNm + '</span>' : '')
+        + (tcn.length ? ' <span style="opacity:.65;font-size:9px">' + tcn.join('·') + '</span>' : '');
+    } else if(bossNow && bossNow.name){
+      var tcn2 = [];
+      for(var bj = 0; bj < bossNow.types.length; bj++) tcn2.push(TCN[bossNow.types[bj]] || bossNow.types[bj]);
       bLine = ' <span style="color:#8fb3ff;font-size:10px">' + bossNow.name + '</span>'
-        + ' <span style="opacity:.65;font-size:9px">' + tcn.join('·') + '</span>';
+        + ' <span style="opacity:.65;font-size:9px">' + tcn2.join('·') + '</span>';
     }
     html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">'
       + '<span style="opacity:.6">① Boss 属性' + bLine + '</span>'
@@ -1615,7 +1768,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '<span data-s="sdps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'sdps' ? '#4a7dff' : '#26304a') + '">按秒伤</span></div>';
     html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
       + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
-      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span><span style="opacity:.55;font-size:9px">空' + (teamScreenRoot() ? teamFree() : freeSlots()) + '</span>' : '')
+      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span>'
+        + (teamScreenRoot() ? '' : '<span data-afr="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:#7c2d12;font-weight:700">⇄ 换6只</span>')
+        + '<span style="opacity:.55;font-size:9px">空' + (teamScreenRoot() ? teamFree() : freeSlots()) + '</span>' : '')
       + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
       + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead() + (simSecOf(planHead()) ? ' · ≈' + simSecOf(planHead()) + 's' : '')) : '') + '</span></div>';
     if(open){
@@ -1872,6 +2027,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }
       var afb = e.target.closest('[data-af]');
       if(afb){ autoFill(); lastHtml = ''; render(); return; }
+      var afr = e.target.closest('[data-afr]');
+      if(afr){ autoFillReplace(); lastHtml = ''; render(); return; }
       var oob = e.target.closest('[data-oo]');
       if(oob){ applyOrder(false); lastHtml = ''; render(); return; }
       var ob = e.target.closest('[data-o]');
@@ -1905,6 +2062,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   }
   function tick(){
     catchIdle();
+    try{ if(Date.now() - (window.__pcBossDpsAt || 0) > 4000){ window.__pcBossDpsAt = Date.now(); saveBossDps(); } }catch(e){}
     publishKnown();
     refreshUidMap();
     try { bossNow = detectBoss(); } catch(e){}
@@ -1944,6 +2102,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
 
   try{window.__pcAFProbe={teamScreenRoot:teamScreenRoot,bestSix:bestSix,teamFree:teamFree,pickRoot:pickRoot,freeSlots:freeSlots,slotEls:slotEls,autoFill:autoFill};}catch(e){}
 })();
+
 """#
 
     // MARK: - 存档回退提示
