@@ -802,6 +802,20 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){ return 0; }
   }
   var etaLast = 0, etaLastAt = 0, bossRound = 1;
+  var roundWatch = { pct: -1, boss: '' };
+  // 单独盯「敌人血回满」：输掉自动重开时血量从很低直接跳回 100%，那就是新的一轮
+  function watchBossRound(){
+    try{
+      var o = window.__pcOutput || {};
+      var p = (typeof o.enemyPct === 'number') ? o.enemyPct : -1;
+      var nm = (bossNow && bossNow.name) ? bossNow.name : '';
+      if(nm && roundWatch.boss && nm !== roundWatch.boss){ bossRound = 1; roundWatch.pct = -1; }
+      if(nm) roundWatch.boss = nm;
+      if(p < 0){ return; }
+      if(roundWatch.pct >= 0 && p > roundWatch.pct + 15 && p > 60) bossRound++;
+      roundWatch.pct = p;
+    }catch(e){}
+  }
   function etaInfo(){
     try{
       var o = window.__pcOutput;
@@ -819,7 +833,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       else sus = rec || avg;
       if(sus > 0) dnow = Math.round(sus);
       // 敌人满血但已有一堆累计伤害 = 上一场刚结束、新一场才开打，别把旧 DPS 当本场
-      var res = { pct: Math.round(pct), dps: dnow, eta: 0, full: 0, round: bossRound, fresh: (pct >= 99.5 && tot > 0 && dnow > 0) };
+      // 团战/精英都是「打掉 2% 以上」才给秒数，开头那一段太飘
+      var res = { pct: Math.round(pct), dps: dnow, eta: 0, full: 0, round: bossRound, fresh: (pct > 98) };
       if(pct > 0 && pct < 100 && dnow > 0){
         var fullHp = bossMaxHp();
         if(fullHp > 0){
@@ -1332,33 +1347,101 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   }
   // 合成一次拖拽：从 PC 卡片拖到槽位
   function dbg(t){ try{ var L = window.__pcAFLog = window.__pcAFLog || []; L.push(t); if(L.length > 60) L.shift(); }catch(e){} }
+  // 在槽位矩形内找一个 elementFromPoint 能落回槽位（或其后代）的点
+  function dropPointIn(slot, b){
+    var cands = [[0.5,0.5],[0.5,0.28],[0.5,0.72],[0.16,0.5],[0.84,0.5],[0.5,0.12],[0.5,0.88]], i;
+    for(i = 0; i < cands.length; i++){
+      var x = b.left + b.width * cands[i][0], y = b.top + b.height * cands[i][1];
+      if(y < 6 || y > window.innerHeight - 6) continue;
+      var e = document.elementFromPoint(x, y);
+      if(e && (e === slot || slot.contains(e))) return {x:x, y:y};
+    }
+    return null;
+  }
+  function assistPanel(){ return document.getElementById('pc-assist'); }
+  function panelGhost(on){
+    var el = assistPanel(); if(!el) return;
+    el.style.pointerEvents = on ? 'none' : '';
+    el.style.opacity = on ? '0.25' : '';
+  }
+  // 把卡片滚到"手能点到"的位置（底部导航会盖住贴底的卡片）
+  function ensureCellVisible(cell){
+    try{
+      if(cellPoint(cell)) return;
+      try{ cell.scrollIntoView({block:'center'}); }catch(e){}
+      if(cellPoint(cell)) return;
+      var r = cell.getBoundingClientRect();
+      window.scrollBy(0, (r.top + r.height / 2) - window.innerHeight / 2);
+      if(cellPoint(cell)) return;
+      // 还不行就滚内层网格
+      var sc = cell.parentElement, guard = 0;
+      while(sc && guard++ < 8){
+        var st = getComputedStyle(sc);
+        if((st.overflowY === 'auto' || st.overflowY === 'scroll') && sc.scrollHeight > sc.clientHeight + 4) break;
+        sc = sc.parentElement;
+      }
+      if(sc){
+        var cr = sc.getBoundingClientRect(), rr = cell.getBoundingClientRect();
+        sc.scrollTop = Math.max(0, sc.scrollTop + (rr.top - cr.top) - cr.height / 2 + rr.height / 2);
+      }
+    }catch(e){}
+  }
+  function cellPoint(cell){
+    var r = cell.getBoundingClientRect();
+    var cands = [[0.5,0.5],[0.5,0.25],[0.5,0.78],[0.2,0.5],[0.8,0.5]], i;
+    for(i = 0; i < cands.length; i++){
+      var x = r.left + r.width * cands[i][0], y = r.top + r.height * cands[i][1];
+      if(y < 8 || y > window.innerHeight - 8) continue;
+      var e = document.elementFromPoint(x, y);
+      if(e && (e === cell || cell.contains(e))) return {x:x, y:y};
+    }
+    return null;
+  }
   function dragCellToSlot(cell, slot){
     try{
       dbg('drag ' + (cell.getAttribute('title')||'') + ' -> slot');
-      var a = cell.getBoundingClientRect(), b = slot.getBoundingClientRect();
-      var x0 = a.left + a.width / 2, y0 = a.top + a.height / 2;
+      ensureCellVisible(cell);
+      // 让槽位也进到舒服的位置（浮层常压在右下角的槽上）
+      try{ slot.scrollIntoView({block:'center'}); }catch(e){}
+      ensureCellVisible(cell);
+      var a = cell.getBoundingClientRect();
+      var cp = cellPoint(cell);
+      if(!cp){ dbg('cell 点不到，放弃这只'); return false; }
+      var x0 = cp.x, y0 = cp.y;
+      var b = slot.getBoundingClientRect();
       var x1 = b.left + b.width / 2, y1 = b.top + b.height / 2;
+      var hit0 = document.elementFromPoint(x1, y1);
+      dbg('drop@' + Math.round(x1) + ',' + Math.round(y1) + ' hit=' + (hit0 ? (hit0.className || hit0.tagName) : 'none'));
+      // 槽位可能被浮层面板盖住：找一个槽位内真正能命中的落点
+      var hit = dropPointIn(slot, b);
+      if(hit){ x1 = hit.x; y1 = hit.y; }
       var base = {bubbles:true, cancelable:true, pointerId:77, pointerType:'mouse', isPrimary:true, button:0};
       cell.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {clientX:x0, clientY:y0, buttons:1})));
       for(var i = 1; i <= 8; i++){
         document.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, base,
           {clientX: x0 + (x1 - x0) * i / 8, clientY: y0 + (y1 - y0) * i / 8, buttons:1})));
       }
+      slot.dispatchEvent(new PointerEvent('pointerover', Object.assign({}, base, {clientX:x1, clientY:y1, buttons:1})));
       slot.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, base, {clientX:x1, clientY:y1, buttons:1})));
+      slot.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {clientX:x1, clientY:y1, buttons:0})));
       document.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {clientX:x1, clientY:y1, buttons:0})));
       return true;
     }catch(e){ return false; }
   }
   // 队伍界面里把「最快→最慢」的 6 只依次拖进空槽
   function autoFillTeamScreen(){
-    var picks = bestSix();
+    var picks = bestSix(true);
     if(!picks.length){ flash('没算出入选名单'); return; }
-    var done = 0, qi = 0;
+    var done = 0, qi = 0, tries = 0;
+    try{ panelGhost(true); }catch(e){}
+    var finish = function(){ try{ panelGhost(false); }catch(e){} };
     var step = function(){
       var slots = teamSlots(), empties = [], i;
       for(i = 0; i < slots.length; i++) if(isFreeTeamSlot(slots[i])) empties.push(slots[i]);
-      if(!empties.length){ setPcSearch(''); try{ setTimeout(function(){ setPcSearch(''); }, 400); }catch(e){} flash('已上阵 ' + done + ' 只（按预计打完秒数排的）'); return; }
-      if(qi >= picks.length){ flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
+      if(!empties.length){ setPcSearch(''); try{ setTimeout(function(){ setPcSearch(''); }, 400); }catch(e){} finish(); flash('已上阵 ' + done + ' 只（按预计打完秒数排的）'); return; }
+      if(qi >= picks.length){ finish(); flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
+      if(tries > 26){ finish(); flash('已填 ' + done + ' 只，剩下的拖不进去'); return; }
+      tries++;
       var p = picks[qi++], cell = teamCellOf(p.uid);
       dbg('pick ' + p.name + ' uid=' + p.uid + ' cell=' + !!cell + ' empties=' + empties.length);
       if(cell){ doDrag(cell, empties[0], p); return; }
@@ -1394,7 +1477,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       setTimeout(function(){
         var filled = teamSlots().filter(function(s){ return !isFreeTeamSlot(s); }).length;
         if(filled > done){ done = filled; flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 300); }
-        else { flash('第 ' + (done + 1) + ' 只没拖进去，停在 ' + done + '/6'); }
+        else { flash('第 ' + (done + 1) + ' 只没拖进去，换下一只再试'); setTimeout(step, 300); }
       }, 460);
     };
     flash('⚡ 自动上阵中… 0/6');
@@ -1667,8 +1750,13 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         info = '<span style="font-size:10px;font-weight:700;color:#ff6b6b">剩 ' + alive0 + ' 只</span>';
       } else if(et2){
         var c2 = et2.pct <= 30 ? '#ff8a8a' : (et2.pct <= 60 ? '#ffd54a' : '#9fd8b0');
-        info = '<span style="font-size:10px;font-weight:700;color:' + c2 + '">'
-          + (et2.pct <= 0 ? '击倒' : (et2.eta ? '≈' + et2.eta + 's' : et2.pct + '%')) + '</span>';
+        var tail2 = '';
+        if(et2.pct > 0){
+          tail2 = ' · ' + et2.pct + '%';
+          if(et2.round > 1) tail2 += ' <span style="color:#ffb347">第' + et2.round + '轮</span>';
+        }
+        info = '<span style="font-size:10px;font-weight:700;color:' + c2 + ';white-space:nowrap">'
+          + (et2.pct <= 0 ? '击倒' : (et2.fresh ? '估算中' : (et2.eta ? '≈' + et2.eta + 's' : et2.pct + '%'))) + tail2 + '</span>';
       } else if(tag){
         info = '<span style="font-size:10px;color:#8fb3ff;max-width:58px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + tag + '</span>';
       } else {
@@ -2066,6 +2154,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     publishKnown();
     refreshUidMap();
     try { bossNow = detectBoss(); } catch(e){}
+    watchBossRound();
     var picker = document.querySelector('#evt-pc') || document.querySelector('.evt-pc');
     if(!picker){
       var ts0 = document.querySelector('#screen-team');
