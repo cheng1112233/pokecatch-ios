@@ -1157,7 +1157,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         var e = estOf(nm, m.level || 1, b, tk, bi, rest);
         var prev = best[nm];
         if(!prev || e.est > prev.est || (e.est === prev.est && (m.level || 1) > prev.lv)){
-          best[nm] = {uid: m.uid, name: nm, est: e.est, sec: e.sec, lv: m.level || 1, mult: b};
+          best[nm] = {uid: m.uid, id: m.id, name: nm, est: e.est, sec: e.sec, lv: m.level || 1, mult: b};
         }
       }
       var arr = [];
@@ -1172,10 +1172,134 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   }
   function raidPickerOpen(){
     try{
+      if(teamScreenRoot()) return true;
       var r = pickRoot();
       if(r === document) return false;
       return slotEls(r).length > 0;
     }catch(e){ return false; }
+  }
+  // 游戏里「Manage team / 管理队伍」界面（异色团战队伍为空时会进这里）：真实结构是 #team-slots 里 6 个 div.slot，
+  // 上阵方式不是点卡片，而是把 PC 卡片拖进槽位（pointerdown→move>6px→pointerup）
+  function teamScreenRoot(){
+    try{
+      var sc = document.querySelector('#screen-team');
+      if(!sc || !sc.classList.contains('active')) return null;
+      var slots = sc.querySelector('#team-slots') || sc.querySelector('.team-slots');
+      if(!slots) return null;
+      if(slots.querySelectorAll('.slot').length < 2) return null;
+      var r = slots.getBoundingClientRect();
+      if(r.width < 60) return null;
+      return slots;
+    }catch(e){ return null; }
+  }
+  function teamSlots(){
+    var root = teamScreenRoot(); if(!root) return [];
+    return [].slice.call(root.querySelectorAll('.slot'));
+  }
+  function isFreeTeamSlot(el){
+    try{ return !el.classList.contains('filled') && !el.querySelector('img'); }catch(e){ return false; }
+  }
+  function teamFree(){
+    var s = teamSlots(), n = 0, i;
+    for(i = 0; i < s.length; i++) if(isFreeTeamSlot(s[i])) n++;
+    return n;
+  }
+  function teamCellOf(uid){
+    try{
+      var c = document.querySelector('#pc-grid .pc-cell[data-uid="' + uid + '"]');
+      if(c && c.getBoundingClientRect().width > 0) return c;
+    }catch(e){}
+    return null;
+  }
+  // 队伍界面的 PC 网格只渲染 140 个卡片（仓库 2000+），必须先用搜索框把目标筛出来
+  function setPcSearch(txt){
+    try{
+      var sb = document.querySelector('#pc-search');
+      if(!sb) return false;
+      sb.value = txt;
+      sb.dispatchEvent(new Event('input', {bubbles:true}));
+      return true;
+    }catch(e){ return false; }
+  }
+  function firstCellByName(name){
+    try{
+      var cs = document.querySelectorAll('#pc-grid .pc-cell[data-uid]'), i;
+      for(i = 0; i < cs.length; i++){
+        var t = cs[i].getAttribute('title') || '';
+        if(t.indexOf(name) === 0) return cs[i];
+      }
+    }catch(e){}
+    return null;
+  }
+  // 合成一次拖拽：从 PC 卡片拖到槽位
+  function dbg(t){ try{ var L = window.__pcAFLog = window.__pcAFLog || []; L.push(t); if(L.length > 60) L.shift(); }catch(e){} }
+  function dragCellToSlot(cell, slot){
+    try{
+      dbg('drag ' + (cell.getAttribute('title')||'') + ' -> slot');
+      var a = cell.getBoundingClientRect(), b = slot.getBoundingClientRect();
+      var x0 = a.left + a.width / 2, y0 = a.top + a.height / 2;
+      var x1 = b.left + b.width / 2, y1 = b.top + b.height / 2;
+      var base = {bubbles:true, cancelable:true, pointerId:77, pointerType:'mouse', isPrimary:true, button:0};
+      cell.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {clientX:x0, clientY:y0, buttons:1})));
+      for(var i = 1; i <= 8; i++){
+        document.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, base,
+          {clientX: x0 + (x1 - x0) * i / 8, clientY: y0 + (y1 - y0) * i / 8, buttons:1})));
+      }
+      slot.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, base, {clientX:x1, clientY:y1, buttons:1})));
+      document.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, {clientX:x1, clientY:y1, buttons:0})));
+      return true;
+    }catch(e){ return false; }
+  }
+  // 队伍界面里把「最快→最慢」的 6 只依次拖进空槽
+  function autoFillTeamScreen(){
+    var picks = bestSix();
+    if(!picks.length){ flash('没算出入选名单'); return; }
+    var done = 0, qi = 0;
+    var step = function(){
+      var slots = teamSlots(), empties = [], i;
+      for(i = 0; i < slots.length; i++) if(isFreeTeamSlot(slots[i])) empties.push(slots[i]);
+      if(!empties.length){ setPcSearch(''); try{ setTimeout(function(){ setPcSearch(''); }, 400); }catch(e){} flash('已上阵 ' + done + ' 只（按预计打完秒数排的）'); return; }
+      if(qi >= picks.length){ flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
+      var p = picks[qi++], cell = teamCellOf(p.uid);
+      dbg('pick ' + p.name + ' uid=' + p.uid + ' cell=' + !!cell + ' empties=' + empties.length);
+      if(cell){ doDrag(cell, empties[0], p); return; }
+      // 没在当前 140 格里：用搜索框把这个名字筛出来，再按 uid 精确定位
+      setPcSearch(PCEN[p.id] || p.name);
+      setTimeout(function(){
+        var c2 = teamCellOf(p.uid) || firstCellByName(p.name);
+        if(!c2){ setTimeout(step, 300); return; }
+        doDrag(c2, empties[0], p);
+      }, 420);
+    };
+    var doDrag = function(cell, slot, p){
+      try{ cell.scrollIntoView({block:'center'}); }catch(e){}
+      setTimeout(function(){
+        var slots = teamSlots(), target = slot, i;
+        // 重新取一次槽位（重渲染后旧节点可能已失效）
+        for(i = 0; i < slots.length; i++){ if(isFreeTeamSlot(slots[i])){ target = slots[i]; break; } }
+        dragCellToSlot(cell, target);
+        setTimeout(function(){
+          var left = teamFree();
+          if(left < 6 - done - 0){ /* noop */ }
+          var filled = teamSlots().filter(function(s){ return !isFreeTeamSlot(s); }).length;
+          if(filled > done){ done = filled; flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 300); }
+          else { setTimeout(function(){ retryOnce(cell, target, p); }, 320); }
+        }, 420);
+      }, 200);
+    };
+    var retryOnce = function(cell, slot, p){
+      var slots = teamSlots(), target = slot, i;
+      for(i = 0; i < slots.length; i++){ if(isFreeTeamSlot(slots[i])){ target = slots[i]; break; } }
+      var c2 = teamCellOf(p.uid) || cell;
+      dragCellToSlot(c2, target);
+      setTimeout(function(){
+        var filled = teamSlots().filter(function(s){ return !isFreeTeamSlot(s); }).length;
+        if(filled > done){ done = filled; flash('⚡ 自动上阵 ' + done + '/6'); setTimeout(step, 300); }
+        else { flash('第 ' + (done + 1) + ' 只没拖进去，停在 ' + done + '/6'); }
+      }, 460);
+    };
+    flash('⚡ 自动上阵中… 0/6');
+    step();
   }
   // 找到「当前真正显示着」的选队弹窗（游戏里可能同时存在多个未销毁的弹窗实例）
   function pickRoot(){
@@ -1231,6 +1355,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   // 选队界面里按上面的顺序一只一只填进空槽（等于替你点了 6 次卡片）
   function autoFill(){
     try{
+      if(teamScreenRoot()){ autoFillTeamScreen(); return; }
       var root = pickRoot();
       if(root === document || !slotEls(root).length){ flash('先打开团体战/异色战选队界面'); return; }
       var free0 = freeSlots(root);
@@ -1490,7 +1615,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       + '<span data-s="sdps" style="cursor:pointer;padding:1px 6px;border-radius:5px;font-size:10px;background:' + (sm === 'sdps' ? '#4a7dff' : '#26304a') + '">按秒伤</span></div>';
     html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
       + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
-      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span><span style="opacity:.55;font-size:9px">空' + freeSlots() + '</span>' : '')
+      + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span><span style="opacity:.55;font-size:9px">空' + (teamScreenRoot() ? teamFree() : freeSlots()) + '</span>' : '')
       + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
       + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead() + (simSecOf(planHead()) ? ' · ≈' + simSecOf(planHead()) + 's' : '')) : '') + '</span></div>';
     if(open){
@@ -1816,6 +1941,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   var orderCheckAt = 0;
   setInterval(tick, 800);
   tick();
+
+  try{window.__pcAFProbe={teamScreenRoot:teamScreenRoot,bestSix:bestSix,teamFree:teamFree,pickRoot:pickRoot,freeSlots:freeSlots,slotEls:slotEls,autoFill:autoFill};}catch(e){}
 })();
 """#
 
