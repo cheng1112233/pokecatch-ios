@@ -500,6 +500,16 @@ final class WebViewController: UIViewController {
     var ts = o.teamSets;
     if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on].length === u.length) ts.list[ts.on] = u.slice();
     if(o.road && Array.isArray(o.road) && o.road.length === u.length) o.road = u.slice();
+    // 团战/传说区用的是独立的 zone 队伍（eventTeams），不改这里就算写了主队伍也没用
+    try{
+      var zid = (o.adv && o.adv.zone) ? (typeof o.adv.zone === 'object' ? o.adv.zone.id : o.adv.zone) : null;
+      var et0 = o.eventTeams;
+      if(et0){
+        ['zone:' + zid, 'zone:' + (o.adv && o.adv.event)].forEach(function(k){
+          if(k && et0[k] && Array.isArray(et0[k]) && et0[k].length === u.length) et0[k] = u.slice();
+        });
+      }
+    }catch(e4){}
     if(o.bloc && o.bloc.last && Array.isArray(o.bloc.last.team) && o.bloc.last.team.length === u.length) o.bloc.last.team = u.slice();
   }catch(e2){}
   localStorage.setItem('gachamon-save-v1', JSON.stringify(o));
@@ -1087,6 +1097,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e0b){}
     var dmg = outputMap();
     var dps = dpsMap();
+    var kk = 0.55;
+    try{ var ua = basisInfo().uAvg; if(ua > 0) kk = ua / 90; }catch(e){}
     var out = myMons().map(function(m){
       var types = PCDEX[m.id][1], best = bt.length ? -1 : 0;
       for(var i = 0; i < types.length && bt.length; i++){ var v = eff(types[i], bt); if(v > best) best = v; }
@@ -1094,7 +1106,9 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var taken = 0;
       for(var q = 0; q < bt.length; q++){ var tv = eff(bt[q], types); if(tv > taken) taken = tv; }
       var nm = PCDEX[m.id][0];
-      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0, dps: dps[nm] || 0, taken: taken, sec: secMap[nm] || 0, secF: secFMap[nm] || 0, known: knownMap[nm] || 0};
+      // 没有实测数据时用种族值给个「预计秒伤」，让列表在开打前也能比较
+      var estD = Math.round(kk * statsPow(PCSPS[m.id], m.level || 1) * (best > 0 ? best : 1) * (taken > 1 ? 0.6 : 1));
+      return {name: nm, types: types, level: m.level || 1, mult: best, dmg: dmg[nm] || 0, dps: dps[nm] || 0, estD: estD, taken: taken, sec: secMap[nm] || 0, secF: secFMap[nm] || 0, known: knownMap[nm] || 0};
     });
     var seen = {}, merged = [];
     for(var q = 0; q < out.length; q++){
@@ -1112,13 +1126,15 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     out = merged;
     var smd = sortMode();
     if(smd === 'sdps'){
-      out.sort(function(a, b){ return (b.dps - a.dps) || (b.dmg - a.dmg) || (b.level - a.level); });
+      out.sort(function(a, b){ return ((b.dps || b.estD) - (a.dps || a.estD)) || (b.dmg - a.dmg) || (b.level - a.level); });
     } else if(smd === 'dps'){
-      out.sort(function(a, b){ return (b.dmg - a.dmg) || (b.mult - a.mult) || (b.level - a.level); });
+      out.sort(function(a, b){ return ((b.dmg || b.estD) - (a.dmg || a.estD)) || (b.mult - a.mult) || (b.level - a.level); });
     } else {
       out.sort(function(a, b){
         if((b.mult - a.mult) !== 0) return b.mult - a.mult;
         if(a.sec && b.sec && a.sec !== b.sec) return a.sec - b.sec;
+        var da = a.dps || a.estD || 0, db = b.dps || b.estD || 0;
+        if(db !== da) return db - da;         // 同样克制时，越能打的排前面
         return (b.level - a.level);
       });
     }
@@ -1168,10 +1184,19 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     }catch(e){}
     return 0;
   }
-  function estOf(name, lv, mult, taken, bi, restHp){
+  function statsPow(sp, lv){
+    // 种族值折成「相对输出」：攻/特攻取高，耐久加成，等级折算
+    if(!sp) return (lv || 1) * 0.8;
+    var powS = Math.max(sp[1], sp[3]);
+    var bulk = (sp[0] + sp[2] + sp[4]) / 3;
+    var lvF = 0.4 + 0.6 * Math.min(1, (lv || 1) / 100);
+    return powS * lvF * (1 + bulk / 300);
+  }
+  function estOf(name, lv, mult, taken, bi, restHp, sp){
     var seen = (bi.per[name] && bi.per[name].seen) ? bi.per[name].seen : 0;
     var mul = mult > 0 ? mult : 1;
-    var basis = seen > 0 ? (seen / mul) : (bi.uAvg * (lv || 1));
+    var k = bi.uAvg > 0 ? (bi.uAvg / 90) : 0.55;   // 用实测均值校准「种族值 → 秒伤」
+    var basis = seen > 0 ? (seen / mul) : (k * statsPow(sp, lv));
     var ed = basis * mul;
     if(taken > 1) ed = ed / (1 + (taken - 1) * 0.55);   // 会被打倒，折算掉换人空转（实机被 2 倍克的全队 50 秒就没了）
     var sf = (restHp > 0 && ed > 0) ? (restHp / ed) : 0;
@@ -1193,7 +1218,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > taken) taken = tv; }
         }
         var nm = PCDEX[m.id][0], lv = m.level || 1;
-        var e1 = estOf(nm, lv, best, taken, bi, restHp);
+        var e1 = estOf(nm, lv, best, taken, bi, restHp, PCSPS[m.id]);
         rows.push({uid: uid, name: nm, mult: best, taken: taken, lv: lv, est: e1.est, sec: e1.sec, secF: e1.secF, known: e1.known});
       }
       rows.sort(function(a, b){
@@ -1226,7 +1251,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           if(bt.length){ var v = eff(types[k], bt); if(v > best) best = v; }
           for(q = 0; q < bt.length; q++){ var tv = eff(bt[q], types[k]); if(tv > taken) taken = tv; }
         }
-        var e2 = estOf(nm, bi.lvMax[nm] || m.level || 1, best, taken, bi, restHp);
+        var e2 = estOf(nm, bi.lvMax[nm] || m.level || 1, best, taken, bi, restHp, PCSPS[m.id]);
         out[nm] = e2.sec;
       }
       return out;
@@ -1571,6 +1596,13 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       try{
         var ts = s.teamSets;
         if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on].length === after.length) ts.list[ts.on] = after.slice();
+        var zid2 = (s.adv && s.adv.zone) ? (typeof s.adv.zone === 'object' ? s.adv.zone.id : s.adv.zone) : null;
+        var et2 = s.eventTeams;
+        if(et2){
+          ['zone:' + zid2, 'zone:' + (s.adv && s.adv.event)].forEach(function(k){
+            if(k && et2[k] && Array.isArray(et2[k]) && et2[k].length === after.length) et2[k] = after.slice();
+          });
+        }
       }catch(e2){}
       localStorage.setItem('gachamon-save-v1', JSON.stringify(s));
       // 游戏退出时用内存里的队伍覆盖存档，所以把「强制队伍」留给下次启动的注入脚本，在游戏读档前写进去
@@ -2081,12 +2113,11 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
             + (m.taken > 1 ? '<span style="color:#ff7b7b">⚠</span>' : '')
             + m.name
             + ' <span style="opacity:.5">Lv' + m.level + (m.cnt > 1 ? ' ×' + m.cnt + '只' : '') + '</span>'
-            + (m.known
-                ? (m.sec ? '<span style="color:#9fd8b0;opacity:.85;margin-left:3px">≈' + (m.secF && m.secF < 10 ? (Math.round(m.secF * 10) / 10) : m.sec) + 's</span>' : '')
-                : '<span style="color:#8a97b8;opacity:.75;margin-left:3px">≈?</span>')
+            + (m.sec ? '<span style="color:#9fd8b0;opacity:.85;margin-left:3px">≈' + (m.secF && m.secF < 10 ? (Math.round(m.secF * 10) / 10) : m.sec) + 's</span>'
+                     : (m.known ? '' : '<span style="color:#8a97b8;opacity:.6;margin-left:3px">估</span>'))
             + '</span>'
             + '<span style="opacity:.5;min-width:34px;text-align:right">' + (m.dmg ? m.dmg : '-') + '</span>'
-            + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : '-') + '</span>'
+            + '<span style="color:#63d9ff;min-width:30px;text-align:right">' + (m.dps ? m.dps : (m.estD ? '<span style="opacity:.55">≈' + m.estD + '</span>' : '-')) + '</span>'
             + '<span style="color:' + col + ';min-width:22px;text-align:right">×' + m.mult + '</span>'
             + '<span data-m="' + m.name + '" style="cursor:pointer;width:10px;text-align:right;color:#7b8db0;font-size:9px">' + (expandName === m.name ? '▾' : '▸') + '</span></div>';
           // 展开：这只宝可梦每招打了多少
@@ -2109,7 +2140,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
           }
         }
         if(hasDanger) html += '<div style="opacity:.55;font-size:9px;margin-top:2px">⚠ 会被 Boss 克制，别先上</div>';
-        html += '<div style="opacity:.5;font-size:9px;margin-top:2px">≈? = 这只还没实测，按等级×克制估；打过一场就有真数据</div>';
+        html += '<div style="opacity:.5;font-size:9px;margin-top:2px">≈N = 按种族值+克制估的秒伤（有实测用实测）；≈Ns = 预计打完秒数；估 = 这只没实测过</div>';
         // 通关用时对比：本场已用 / 上一场 / 近 10 场平均
         var seg = [];
         try{
@@ -2379,7 +2410,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   setInterval(tick, 800);
   tick();
 
-  try{window.__pcAFProbe={teamScreenRoot:teamScreenRoot,bestSix:bestSix,teamFree:teamFree,pickRoot:pickRoot,freeSlots:freeSlots,slotEls:slotEls,autoFill:autoFill,clearModal:clearGameModal,hasModal:hasGameModal,syncTeam:syncTeamWrite};}catch(e){}
+  try{window.__pcAFProbe={teamScreenRoot:teamScreenRoot,bestSix:bestSix,teamFree:teamFree,pickRoot:pickRoot,freeSlots:freeSlots,slotEls:slotEls,autoFill:autoFill,rank:rank,sortMode:sortMode,clearModal:clearGameModal,hasModal:hasGameModal,syncTeam:syncTeamWrite};}catch(e){}
 })();
 
 """#
