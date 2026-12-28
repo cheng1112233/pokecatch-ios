@@ -489,6 +489,23 @@ final class WebViewController: UIViewController {
     /// 游戏之后读到的就是新顺序。只动 team / teamSets 的顺序，不改任何数值。
     private static let teamPlanScript = #"""
 (function(){try{
+  var fr = localStorage.getItem('pcTeamForce'); if(!fr) return;
+  var f = JSON.parse(fr), u = f && f.uids; if(!u || !u.length) return;
+  var sv = localStorage.getItem('gachamon-save-v1'); if(!sv) return;
+  var o = JSON.parse(sv); if(!o || !o.mons) return;
+  var have = {}; o.mons.forEach(function(m){ if(m && m.uid) have[m.uid] = 1; });
+  for(var i = 0; i < u.length; i++){ if(!have[u[i]]) return; }
+  o.team = u.slice();
+  try{
+    var ts = o.teamSets;
+    if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on].length === u.length) ts.list[ts.on] = u.slice();
+    if(o.road && Array.isArray(o.road) && o.road.length === u.length) o.road = u.slice();
+    if(o.bloc && o.bloc.last && Array.isArray(o.bloc.last.team) && o.bloc.last.team.length === u.length) o.bloc.last.team = u.slice();
+  }catch(e2){}
+  localStorage.setItem('gachamon-save-v1', JSON.stringify(o));
+  localStorage.removeItem('pcTeamForce');
+}catch(e){}})();
+(function(){try{
   var raw = localStorage.getItem('pcTeamWant'); if(!raw) return;
   var plan = JSON.parse(raw), w = plan && plan.uids; if(!w || !w.length) return;
   var sv = localStorage.getItem('gachamon-save-v1'); if(!sv) return;
@@ -1381,14 +1398,25 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function dbg(t){ try{ var L = window.__pcAFLog = window.__pcAFLog || []; L.push(t); if(L.length > 60) L.shift(); }catch(e){} }
   // 在槽位矩形内找一个 elementFromPoint 能落回槽位（或其后代）的点
   function dropPointIn(slot, b){
-    var cands = [[0.5,0.5],[0.5,0.28],[0.5,0.72],[0.16,0.5],[0.84,0.5],[0.5,0.12],[0.5,0.88]], i;
+    var cands = [[0.5,0.5],[0.5,0.28],[0.5,0.72],[0.16,0.5],[0.84,0.5],[0.5,0.12],[0.5,0.88],
+                 [0.16,0.28],[0.84,0.28],[0.16,0.72],[0.84,0.72],[0.5,0.06],[0.5,0.94]], i, fallback = null;
     for(i = 0; i < cands.length; i++){
       var x = b.left + b.width * cands[i][0], y = b.top + b.height * cands[i][1];
       if(y < 6 || y > window.innerHeight - 6) continue;
       var e = document.elementFromPoint(x, y);
-      if(e && (e === slot || slot.contains(e) || e.contains(slot))) return {x:x, y:y};
+      // 空槽里的「空」占位（.muted）会挡住落点、游戏也不认它：临时取消它的命中
+      if(e && e.classList && e.classList.contains('muted')){
+        try{ e.style.pointerEvents = 'none'; }catch(e1){}
+        e = document.elementFromPoint(x, y);
+      }
+      if(!e) continue;
+      var ok = (e === slot || slot.contains(e) || e.contains(slot));
+      if(!ok) continue;
+      // 空槽里的「空」提示（.muted）不接拖放事件，落在它上面游戏不认，必须换点
+      if(e !== slot && e.classList && e.classList.contains('muted')){ if(!fallback) fallback = {x:x, y:y}; continue; }
+      return {x:x, y:y};
     }
-    return null;
+    return fallback;
   }
   function assistPanel(){ return document.getElementById('pc-assist'); }
   // 游戏自己的弹窗（比如「欢迎回来！」离线结算卡）会整块压住界面，先替用户点掉
@@ -1402,9 +1430,29 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   function clearGameModal(){
     try{
       if(!hasGameModal()) return false;
-      var xs = document.querySelectorAll('.oc-modal .dc-x, .oc-modal .oc-x, .dexcard-modal .dc-x');
-      for(var i = 0; i < xs.length; i++){
-        if(xs[i].getBoundingClientRect().width > 0){ try{ xs[i].click(); }catch(e){} }
+      var closed = false, i;
+      // 1) 各代关闭按钮
+      var xs = document.querySelectorAll('.oc-modal .dc-x, .oc-modal .oc-x, .dexcard-modal .dc-x, .modal-root.open .dc-x, .modal-root.open [class*=close]');
+      for(i = 0; i < xs.length; i++){
+        if(xs[i].getBoundingClientRect().width > 0){
+          try{ var r = xs[i].getBoundingClientRect(), x = r.left + r.width/2, y = r.top + r.height/2;
+            var b0 = {bubbles:true,cancelable:true,clientX:x,clientY:y,pointerId:91,pointerType:'mouse',isPrimary:true,button:0};
+            xs[i].dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, b0, {buttons:1})));
+            document.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, b0, {buttons:0})));
+            xs[i].click();
+          }catch(e){}
+          closed = true; break;
+        }
+      }
+      // 2) 找不到按钮就点弹窗里带「确定/OK/太棒了/继续」的按钮
+      if(!closed){
+        var btns = document.querySelectorAll('.modal-root.open button, .oc-modal button');
+        for(i = 0; i < btns.length; i++){
+          if(btns[i].getBoundingClientRect().width > 0 && /确定|好|OK|继续|太棒了|知道了|关闭/i.test(btns[i].textContent || '')){
+            try{ btns[i].click(); }catch(e){}
+            closed = true; break;
+          }
+        }
       }
       document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true}));
       return true;
@@ -1485,7 +1533,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       // 槽位可能被浮层面板盖住：找一个槽位内真正能命中的落点
       var hit = dropPointIn(slot, b);
       if(hit){ x1 = hit.x; y1 = hit.y; }
-      var base = {bubbles:true, cancelable:true, pointerId:77, pointerType:'mouse', isPrimary:true, button:0};
+      var _pid = 100 + ((Date.now() + Math.floor(Math.random()*900)) % 8000);
+      var base = {bubbles:true, cancelable:true, pointerId:_pid, pointerType:'mouse', isPrimary:true, button:0};
       cell.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, {clientX:x0, clientY:y0, buttons:1})));
       for(var i = 1; i <= 8; i++){
         document.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, base,
@@ -1510,6 +1559,28 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       return true;
     }catch(e){ return false; }
   }
+  // 拖不进去时的保底：直接把 6 只按顺序写进存档队伍，然后重载让游戏重新读档
+  function syncTeamWrite(){
+    try{ if(window.__pcAFNoSync) { dbg('sync skipped'); return false; }
+      var s = saveGet(); if(!s) return false;
+      var picks = bestSix(true); if(!picks.length) return false;
+      var after = picks.map(function(p){ return p.uid; });
+      var cur = (s.team || []).slice();
+      if(cur.length === after.length && cur.join(',') === after.join(',')) return false;
+      s.team = after;
+      try{
+        var ts = s.teamSets;
+        if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on].length === after.length) ts.list[ts.on] = after.slice();
+      }catch(e2){}
+      localStorage.setItem('gachamon-save-v1', JSON.stringify(s));
+      // 游戏退出时用内存里的队伍覆盖存档，所以把「强制队伍」留给下次启动的注入脚本，在游戏读档前写进去
+      try{ localStorage.setItem('pcTeamForce', JSON.stringify({at: Date.now(), uids: after, names: picks.map(function(p){ return p.name; })})); }catch(e){}
+      dbg('syncTeamWrite ' + picks.map(function(p){ return p.name; }).join('>'));
+      flash('队伍已写好 6 只，重载生效…');
+      setTimeout(function(){ try{ location.reload(); }catch(e){} }, 900);
+      return true;
+    }catch(e){ return false; }
+  }
   // 队伍界面里把「最快→最慢」的 6 只依次拖进空槽
   function autoFillTeamScreen(){
     if(hasGameModal()){ clearGameModal(); setTimeout(function(){ autoFillTeamScreen(); }, 700); flash('先关掉游戏弹窗…'); return; }
@@ -1517,7 +1588,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     if(!picks.length){ flash('没算出入选名单'); return; }
     var done = 0, qi = 0, tries = 0;
     try{ panelGhost(true); }catch(e){}
-    var finish = function(){ try{ panelGhost(false); }catch(e){} };
+    var modalTimer = setInterval(function(){ try{ if(hasGameModal()) clearGameModal(); }catch(e){} }, 500);
+    var finish = function(){ try{ panelGhost(false); }catch(e){} try{ clearInterval(modalTimer); }catch(e){} };
     var step = function(){
       var slots = teamSlots(), empties = [], i;
       for(i = 0; i < slots.length; i++) if(isFreeTeamSlot(slots[i])) empties.push(slots[i]);
@@ -1529,8 +1601,8 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
         setTimeout(function(){ lastHtml = ''; }, 1200);
         return;
       }
-      if(qi >= picks.length){ finish(); flash('已填 ' + done + ' 只，其余没有合适候选'); return; }
-      if(tries > 26){ finish(); flash('已填 ' + done + ' 只，剩下的拖不进去'); return; }
+      if(qi >= picks.length){ finish(); if(teamFree() > 0) syncTeamWrite(); else flash('已填 ' + done + ' 只'); return; }
+      if(tries > 44){ finish(); syncTeamWrite(); return; }
       tries++;
       var p = picks[qi++], cell = teamCellOf(p.uid);
       dbg('pick ' + p.name + ' uid=' + p.uid + ' cell=' + !!cell + ' empties=' + empties.length);
@@ -1969,7 +2041,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
     html += '<div style="display:flex;gap:4px;align-items:center;margin:0 0 5px;font-size:10px">'
       + '<span data-oo="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#2b8a4a;font-weight:700">⚡ 排阵</span>'
       + (raidPickerOpen() ? '<span data-af="1" style="cursor:pointer;padding:2px 7px;border-radius:5px;background:#c2410c;font-weight:700">⚡ 一键上阵</span>'
-        + (teamScreenRoot() ? '' : '<span data-afr="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:#7c2d12;font-weight:700">⇄ 换6只</span>')
+        + ('<span data-afr="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:#7c2d12;font-weight:700">⇄ 换6只</span>')
         + '<span style="opacity:.55;font-size:9px">空' + (teamScreenRoot() ? teamFree() : freeSlots()) + '</span>' : '')
       + '<span data-o="1" style="cursor:pointer;padding:2px 6px;border-radius:5px;background:' + (orderOn() ? '#2b8a4a' : '#26304a') + '">自动' + (orderOn() ? '开' : '关') + '</span>'
       + '<span style="opacity:.6;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + (planHead() ? ('计划 ' + planHead() + (simSecOf(planHead()) ? ' · ≈' + simSecOf(planHead()) + 's' : '')) : '') + '</span></div>';
@@ -2228,7 +2300,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var afb = e.target.closest('[data-af]');
       if(afb){ autoFill(); lastHtml = ''; render(); return; }
       var afr = e.target.closest('[data-afr]');
-      if(afr){ autoFillReplace(); lastHtml = ''; render(); return; }
+      if(afr){ if(teamScreenRoot()) syncTeamWrite(); else autoFillReplace(); lastHtml = ''; render(); return; }
       var oob = e.target.closest('[data-oo]');
       if(oob){ applyOrder(false); lastHtml = ''; render(); return; }
       var ob = e.target.closest('[data-o]');
@@ -2306,7 +2378,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
   setInterval(tick, 800);
   tick();
 
-  try{window.__pcAFProbe={teamScreenRoot:teamScreenRoot,bestSix:bestSix,teamFree:teamFree,pickRoot:pickRoot,freeSlots:freeSlots,slotEls:slotEls,autoFill:autoFill};}catch(e){}
+  try{window.__pcAFProbe={teamScreenRoot:teamScreenRoot,bestSix:bestSix,teamFree:teamFree,pickRoot:pickRoot,freeSlots:freeSlots,slotEls:slotEls,autoFill:autoFill,clearModal:clearGameModal,hasModal:hasGameModal,syncTeam:syncTeamWrite};}catch(e){}
 })();
 
 """#
