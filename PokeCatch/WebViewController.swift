@@ -505,8 +505,11 @@ final class WebViewController: UIViewController {
       var zid = (o.adv && o.adv.zone) ? (typeof o.adv.zone === 'object' ? o.adv.zone.id : o.adv.zone) : null;
       var et0 = o.eventTeams;
       if(et0){
-        ['zone:' + zid, 'zone:' + (o.adv && o.adv.event)].forEach(function(k){
+        var keys = ['zone:' + zid, 'zone:' + (o.adv && o.adv.event)];
+        if(f.zones && f.zones.length) keys = keys.concat(f.zones);
+        keys.forEach(function(k){
           if(!k || !et0) return;
+          if(k.indexOf('undefined') >= 0 || k.indexOf('null') >= 0) return;
           if(!et0[k] || !Array.isArray(et0[k])) et0[k] = u.slice();
           else et0[k] = u.slice();
         });
@@ -1595,16 +1598,26 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       var picks = bestSix(true); if(!picks.length) return false;
       var after = picks.map(function(p){ return p.uid; });
       var cur = (s.team || []).slice();
-      if(cur.length === after.length && cur.join(',') === after.join(',')) return false;
+      var zid0 = (s.adv && s.adv.zone) ? (typeof s.adv.zone === 'object' ? s.adv.zone.id : s.adv.zone) : null;
+      var zkeys0 = [];
+      if(zid0) zkeys0.push('zone:' + zid0);
+      if(s.adv && s.adv.event) zkeys0.push('zone:' + s.adv.event);
+      var same = function(arr){ return arr && arr.length === after.length && arr.join(',') === after.join(','); };
+      var needZone = false;
+      for(var zk = 0; zk < zkeys0.length; zk++){ if(!same((s.eventTeams || {})[zkeys0[zk]])) needZone = true; }
+      if(same(cur) && !needZone) return false;
       s.team = after;
       try{
         var ts = s.teamSets;
         if(ts && ts.list && Array.isArray(ts.list[ts.on]) && ts.list[ts.on].length === after.length) ts.list[ts.on] = after.slice();
         var zid2 = (s.adv && s.adv.zone) ? (typeof s.adv.zone === 'object' ? s.adv.zone.id : s.adv.zone) : null;
+        window.__pcZoneKeys = [];
         var et2 = s.eventTeams;
         if(et2){
           ['zone:' + zid2, 'zone:' + (s.adv && s.adv.event)].forEach(function(k){
             if(!k || !et2) return;
+            if(zid2) try{ window.__pcZoneKeys.push(k); }catch(e){}
+            if(k.indexOf('adv') === 0) return;
             if(!et2[k] || !Array.isArray(et2[k])) et2[k] = after.slice();
             else et2[k] = after.slice();
           });
@@ -1612,7 +1625,7 @@ var PCDEX={"1":["妙蛙种子",["grass","poison"]],"2":["妙蛙草",["grass","po
       }catch(e2){}
       localStorage.setItem('gachamon-save-v1', JSON.stringify(s));
       // 游戏退出时用内存里的队伍覆盖存档，所以把「强制队伍」留给下次启动的注入脚本，在游戏读档前写进去
-      try{ localStorage.setItem('pcTeamForce', JSON.stringify({at: Date.now(), uids: after, names: picks.map(function(p){ return p.name; })})); }catch(e){}
+      try{ localStorage.setItem('pcTeamForce', JSON.stringify({at: Date.now(), uids: after, names: picks.map(function(p){ return p.name; }), zones: (window.__pcZoneKeys || []).filter(function(k){ return k && k.indexOf('undefined') < 0 && k.indexOf('null') < 0; })})); }catch(e){}
       dbg('syncTeamWrite ' + picks.map(function(p){ return p.name; }).join('>'));
       flash('队伍已写好 6 只，重载生效…');
       setTimeout(function(){ try{ location.reload(); }catch(e){} }, 900);
